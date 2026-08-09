@@ -682,6 +682,8 @@ export class App {
 
     const allowedOrigins = new Set<string>([
       corsOrigin,
+      // Public Cloudflare Zero Trust hostname for the live tunnel deployment.
+      'https://duo2.decouvertquatrieme.online',
       'http://localhost:3000',
       'http://127.0.0.1:3000',
       'http://localhost:5173',

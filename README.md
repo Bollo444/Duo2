@@ -14,6 +14,8 @@
 [![GitHub issues](https://img.shields.io/github/issues/Bollo444/Duo2)](https://github.com/Bollo444/Duo2/issues)
 [![GitHub stars](https://img.shields.io/github/stars/Bollo444/Duo2)](https://github.com/Bollo444/Duo2/stargazers)
 
+**Live app:** [duo2.decouvertquatrieme.online](https://duo2.decouvertquatrieme.online)
+
 DuoConnect is a private, dedicated digital space for couples. It allows partners to stay connected through chat, mood sharing, and shared memories, providing a distraction-free environment for your relationship. The UI is a cinematic, over-the-top romantic experience — cosmic 3D backgrounds, tilt-on-hover cards, confetti celebrations, and glassmorphism everywhere.
 
 ## ✨ Features
@@ -76,7 +78,7 @@ The app runs as **one combined server**: Express serves the API, Socket.IO, and 
 npm run dev
 ```
 
-Visit `http://localhost:3000` to see your app!
+Visit `http://localhost:3000` to see your local app. The configured Cloudflare Zero Trust URL is [duo2.decouvertquatrieme.online](https://duo2.decouvertquatrieme.online).
 
 - `npm run dev` — start the combined dev server (tsx, no file-watch)
 - `npm run server:dev` — same, with hot reload (`tsx watch`)
@@ -372,9 +374,18 @@ Deployable to Railway, Render, Fly.io, a VPS, or any Node-capable container host
    - Trusted origins for CORS: your frontend origin
 7. ✅ Enable SSL/HTTPS everywhere (mandatory for security)
 
-### Cloudflare Zero Trust Tunnel (optional)
+### Cloudflare Zero Trust Tunnel
 
-For exposing a local dev instance to the internet without port forwarding, a `cloudflared` Zero Trust tunnel works well. Add your hostname to `vite.config.ts` → `server.allowedHosts` (e.g. `"duo2.example.com"`), then point the tunnel at `http://127.0.0.1:3000`.
+The configured public URL is **https://duo2.decouvertquatrieme.online**. The Vite allowlist already permits the `decouvertquatrieme.online` hostname family; the tunnel forwards that hostname to the combined local server at `http://127.0.0.1:3000`.
+
+For a local tunnel deployment, set the public origin explicitly so CORS and Socket.IO validation remain aligned:
+
+```env
+CLIENT_URL=https://duo2.decouvertquatrieme.online
+SOCKET_CORS_ORIGIN=https://duo2.decouvertquatrieme.online
+```
+
+Keep the local `http://localhost:3000` values for ordinary development without the tunnel.
 
 ### Docker Deployment
 
@@ -476,7 +487,7 @@ npm run docker:logs  # View Docker logs
 - **Server-side GIF reliability**: URL probing with in-memory TTL cache (`src/server/gifCache.ts`) — verified URLs skip re-probing, failed URLs cool down, repeat searches served instantly
 - **Security hardening**: strict CSP via Helmet, rate limiting on `/api/ai`, `/api/gifs`, `/api/db`, WebSocket-only Socket.IO with origin validation, Vite `manualChunks` vendor splitting
 - **Fixes**: overflow-safe text wrapping app-wide, `SafeImage` graceful image fallback
-- **Infra**: Cloudflare Zero Trust tunnel support (`allowedHosts`), dev now runs as a single combined server on `:3000`
+- **Infra**: Cloudflare Zero Trust tunnel support (`https://duo2.decouvertquatrieme.online`, `allowedHosts`), dev now runs as a single combined server on `:3000`
 - **README preview**: Replaced the outdated static hero with a real animated UI capture (`public/hero.gif`); `public/hero.png` remains the static social-preview fallback
 
 ---
