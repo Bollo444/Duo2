@@ -6,7 +6,6 @@ import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { useMilestoneCelebration } from "@/hooks/useMilestoneCelebration";
 import { ThemeProvider } from "@/hooks/useTheme";
-import { InstallPrompt } from "@/components/pwa/InstallPrompt";
 import { useServiceWorker } from "@/hooks/useServiceWorker";
 import { AppLockGate } from "@/components/app-lock/AppLockGate";
 import { FloatingHearts } from "@/components/widgets/FloatingHearts";
@@ -70,7 +69,6 @@ function AppContent() {
       <div className="relative z-10">
         <Toaster />
         <Sonner />
-        <InstallPrompt />
         <FloatingHearts />
         <QuickPopUpOverlay />
         <BrowserRouter>
