@@ -1,0 +1,12 @@
+{
+  "name": "DuoConnect",
+  "description": "Romantic couple messaging app with live voice notes, pop meters, and games.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

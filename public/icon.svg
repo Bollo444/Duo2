@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#F43F5E"/>
+      <stop offset="100%" style="stop-color:#EC4899"/>
+    </linearGradient>
+  </defs>
+  <rect width="192" height="192" rx="40" fill="url(#bg)"/>
+  <g transform="translate(96, 96)">
+    <!-- Two interlinked hearts -->
+    <path d="M-30,-15 C-30,-30 -15,-35 0,-20 C15,-35 30,-30 30,-15 C30,5 0,30 0,30 C0,30 -30,5 -30,-15 Z" 
+          fill="white" opacity="0.9" transform="translate(-12, -5) scale(0.8)"/>
+    <path d="M-30,-15 C-30,-30 -15,-35 0,-20 C15,-35 30,-30 30,-15 C30,5 0,30 0,30 C0,30 -30,5 -30,-15 Z" 
+          fill="white" transform="translate(12, 5) scale(0.8)"/>
+  </g>
+</svg>

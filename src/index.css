@@ -1,0 +1,469 @@
+/* DuoConnect - Warm, Romantic Design System */
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700&family=Inter:wght@300;400;500;600&family=Dancing+Script:wght@400;500;600;700&family=Quicksand:wght@300;400;500;600;700&family=Cormorant+Garamond:wght@300;400;500;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Leaflet Map Fixes */
+.leaflet-container {
+  width: 100%;
+  height: 100%;
+  min-height: 400px;
+  z-index: 0;
+  background: #f0f0f0;
+}
+
+.leaflet-tile-pane {
+  z-index: 1;
+}
+
+.leaflet-overlay-pane {
+  z-index: 2;
+}
+
+.leaflet-marker-pane {
+  z-index: 3;
+}
+
+.leaflet-popup-pane {
+  z-index: 4;
+}
+
+.leaflet-control {
+  z-index: 5;
+}
+
+@layer base {
+  :root {
+    /* Core palette - warm rose/coral romantic theme */
+    --background: 30 50% 98%;
+    --foreground: 350 30% 15%;
+
+    --card: 30 40% 99%;
+    --card-foreground: 350 30% 15%;
+
+    --popover: 30 40% 99%;
+    --popover-foreground: 350 30% 15%;
+
+    /* Primary - warm rose */
+    --primary: 350 89% 60%;
+    --primary-foreground: 0 0% 100%;
+
+    /* Secondary - soft blush */
+    --secondary: 350 60% 95%;
+    --secondary-foreground: 350 30% 25%;
+
+    /* Muted - cream tones */
+    --muted: 30 30% 94%;
+    --muted-foreground: 350 15% 45%;
+
+    /* Accent - coral */
+    --accent: 15 90% 65%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 350 30% 88%;
+    --input: 350 30% 90%;
+    --ring: 350 89% 60%;
+
+    --radius: 1rem;
+
+    /* Custom DuoConnect variables */
+    --duo-rose: 350 89% 60%;
+    --duo-coral: 15 90% 65%;
+    --duo-blush: 350 60% 95%;
+    --duo-cream: 30 50% 97%;
+    --duo-burgundy: 350 60% 30%;
+    --duo-gold: 40 90% 55%;
+    
+    /* Gradient definitions */
+    --gradient-romantic: linear-gradient(135deg, hsl(350 89% 60%), hsl(15 90% 65%));
+    --gradient-soft: linear-gradient(180deg, hsl(30 50% 98%), hsl(350 60% 97%));
+    --gradient-glow: radial-gradient(circle at center, hsl(350 89% 60% / 0.3), transparent 70%);
+    
+    /* Shadows */
+    --shadow-soft: 0 4px 20px -4px hsl(350 89% 60% / 0.15);
+    --shadow-glow: 0 0 30px -5px hsl(350 89% 60% / 0.3);
+    --shadow-card: 0 8px 32px -8px hsl(350 30% 15% / 0.08);
+
+    /* Sidebar */
+    --sidebar-background: 30 40% 98%;
+    --sidebar-foreground: 350 30% 25%;
+    --sidebar-primary: 350 89% 60%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 350 60% 95%;
+    --sidebar-accent-foreground: 350 30% 25%;
+    --sidebar-border: 350 30% 90%;
+    --sidebar-ring: 350 89% 60%;
+  }
+
+  .dark {
+    --background: 350 25% 8%;
+    --foreground: 30 30% 95%;
+
+    --card: 350 20% 12%;
+    --card-foreground: 30 30% 95%;
+
+    --popover: 350 20% 12%;
+    --popover-foreground: 30 30% 95%;
+
+    --primary: 350 85% 65%;
+    --primary-foreground: 350 25% 8%;
+
+    --secondary: 350 30% 18%;
+    --secondary-foreground: 30 30% 90%;
+
+    --muted: 350 20% 15%;
+    --muted-foreground: 30 20% 60%;
+
+    --accent: 15 80% 55%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 70% 50%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 350 20% 20%;
+    --input: 350 20% 18%;
+    --ring: 350 85% 65%;
+
+    --duo-rose: 350 85% 65%;
+    --duo-coral: 15 80% 55%;
+    --duo-blush: 350 30% 20%;
+    --duo-cream: 350 20% 12%;
+    --duo-burgundy: 350 50% 70%;
+    --duo-gold: 40 85% 60%;
+
+    --sidebar-background: 350 20% 10%;
+    --sidebar-foreground: 30 30% 90%;
+    --sidebar-primary: 350 85% 65%;
+    --sidebar-primary-foreground: 350 25% 8%;
+    --sidebar-accent: 350 30% 18%;
+    --sidebar-accent-foreground: 30 30% 90%;
+    --sidebar-border: 350 20% 20%;
+    --sidebar-ring: 350 85% 65%;
+  }
+
+  /* Font families */
+  .font-default {
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+  
+  .font-elegant {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+  
+  .font-playful {
+    font-family: 'Dancing Script', cursive;
+  }
+  
+  .font-modern {
+    font-family: 'Quicksand', sans-serif;
+  }
+  
+  .font-cozy {
+    font-family: 'Cormorant Garamond', serif;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-default antialiased;
+  }
+
+  h1, h2, h3 {
+    @apply font-elegant;
+  }
+}
+
+@layer components {
+  .gradient-romantic {
+    background: linear-gradient(135deg, hsl(var(--duo-rose)), hsl(var(--duo-coral)));
+  }
+
+  .gradient-soft {
+    background: linear-gradient(180deg, hsl(var(--background)), hsl(var(--duo-blush)));
+  }
+
+  .shadow-romantic {
+    box-shadow: var(--shadow-soft);
+  }
+
+  .shadow-glow {
+    box-shadow: var(--shadow-glow);
+  }
+
+  .glass-card {
+    @apply backdrop-blur-xl bg-card/80 border border-border/50 shadow-romantic;
+  }
+
+  /* Duality Background - Reveals pink beneath burgundy on hover */
+  .duality-background {
+    position: relative;
+    background: linear-gradient(135deg, hsl(350 60% 95%), hsl(15 90% 75%));
+    overflow: hidden;
+  }
+
+  .duality-background::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, hsl(350 60% 30%), hsl(350 25% 8%));
+    mask-image: radial-gradient(
+      circle 400px at var(--mouse-x, 50%) var(--mouse-y, 50%),
+      transparent 0%,
+      transparent 200px,
+      black 300px,
+      black 100%
+    );
+    -webkit-mask-image: radial-gradient(
+      circle 400px at var(--mouse-x, 50%) var(--mouse-y, 50%),
+      transparent 0%,
+      transparent 200px,
+      black 300px,
+      black 100%
+    );
+    transition: mask-position 0.3s ease;
+    pointer-events: none;
+  }
+
+  /* Enhanced duality background with trail effect */
+  .duality-background-trail::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, hsl(350 60% 30%), hsl(350 25% 8%));
+    mask-image: radial-gradient(
+      circle 400px at var(--mouse-x, 50%) var(--mouse-y, 50%),
+      transparent 0%,
+      transparent 200px,
+      black 300px,
+      black 100%
+    );
+    -webkit-mask-image: radial-gradient(
+      circle 400px at var(--mouse-x, 50%) var(--mouse-y, 50%),
+      transparent 0%,
+      transparent 200px,
+      black 300px,
+      black 100%
+    );
+    transition: mask-position 0.3s ease;
+    pointer-events: none;
+  }
+
+  .duality-background-trail::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, hsl(350 60% 30%), hsl(350 25% 8%));
+    mask-image: radial-gradient(
+      circle 300px at var(--trail-x, 50%) var(--trail-y, 50%),
+      transparent 0%,
+      transparent 150px,
+      rgba(0, 0, 0, 0.7) 250px,
+      black 100%
+    );
+    -webkit-mask-image: radial-gradient(
+      circle 300px at var(--trail-x, 50%) var(--trail-y, 50%),
+      transparent 0%,
+      transparent 150px,
+      rgba(0, 0, 0, 0.7) 250px,
+      black 100%
+    );
+    transition: mask-position 0.5s ease-out;
+    pointer-events: none;
+    opacity: 0.5;
+  }
+
+  .animate-pulse-heart {
+    animation: pulse-heart 1.5s ease-in-out infinite;
+  }
+
+  .animate-float {
+    animation: float 3s ease-in-out infinite;
+  }
+
+  .animate-nudge {
+    animation: nudge 0.5s ease-in-out;
+  }
+
+  .animate-glow {
+    animation: glow 2s ease-in-out infinite alternate;
+  }
+}
+
+@layer utilities {
+  @keyframes pulse-heart {
+    0%, 100% {
+      transform: scale(1);
+    }
+    50% {
+      transform: scale(1.1);
+    }
+  }
+
+  @keyframes float {
+    0%, 100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-10px);
+    }
+  }
+
+  @keyframes nudge {
+    0%, 100% {
+      transform: translateX(0) rotate(0deg);
+    }
+    25% {
+      transform: translateX(-5px) rotate(-5deg);
+    }
+    75% {
+      transform: translateX(5px) rotate(5deg);
+    }
+  }
+
+  @keyframes glow {
+    from {
+      box-shadow: 0 0 20px -5px hsl(var(--duo-rose) / 0.4);
+    }
+    to {
+      box-shadow: 0 0 30px -5px hsl(var(--duo-rose) / 0.6);
+    }
+  }
+
+  @keyframes slide-up {
+    from {
+      opacity: 0;
+      transform: translateY(20px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .animate-slide-up {
+    animation: slide-up 0.4s ease-out forwards;
+  }
+}
+
+/* ===== PWA & Mobile Optimizations ===== */
+
+/* Safe area insets for notched devices */
+@supports (padding: env(safe-area-inset-top)) {
+  .safe-top {
+    padding-top: env(safe-area-inset-top);
+  }
+  .safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .safe-left {
+    padding-left: env(safe-area-inset-left);
+  }
+  .safe-right {
+    padding-right: env(safe-area-inset-right);
+  }
+  .safe-all {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+}
+
+/* Standalone PWA mode adjustments */
+@media (display-mode: standalone) {
+  body {
+    /* Prevent overscroll bounce */
+    overscroll-behavior-y: contain;
+  }
+  
+  /* Add safe area padding in standalone */
+  .pwa-header {
+    padding-top: env(safe-area-inset-top, 0);
+  }
+  
+  .pwa-footer {
+    padding-bottom: env(safe-area-inset-bottom, 0);
+  }
+}
+
+/* iOS-specific fixes */
+@supports (-webkit-touch-callout: none) {
+  /* Prevent text selection on long-press */
+  .no-select {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+  
+  /* Fix for iOS momentum scrolling */
+  .scroll-container {
+    -webkit-overflow-scrolling: touch;
+  }
+  
+  /* Fix for iOS input zoom */
+  input, textarea, select {
+    font-size: 16px !important;
+  }
+}
+
+/* Smooth scrolling for all platforms */
+html {
+  scroll-behavior: smooth;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent pull-to-refresh on mobile */
+body {
+  overscroll-behavior-y: contain;
+}
+
+/* Touch-friendly tap targets */
+button, a, [role="button"] {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Hide scrollbars on mobile but allow scrolling */
+.hide-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Scrollbar hide utility */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+/* Loading skeleton for offline states */
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--muted)) 25%,
+    hsl(var(--muted-foreground) / 0.1) 50%,
+    hsl(var(--muted)) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-loading 1.5s infinite;
+}
+
+@keyframes skeleton-loading {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}

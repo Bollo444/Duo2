@@ -1,0 +1,78 @@
+#!/bin/bash
+# DuoConnect - Cleanup Unused Files
+# Run this script to identify and optionally remove unused files
+
+echo "🔍 Scanning for potentially unused files..."
+echo ""
+
+# Files to check
+UNUSED_FILES=(
+  "src/pages/StoryViewPage.tsx"
+  "src/pages/Todos.tsx"
+  "src/components/todos/TodoInput.tsx"
+  "src/components/todos/TodoItem.tsx"
+  "src/components/todos/TodoList.tsx"
+  "src/components/todos/TodoListSelector.tsx"
+  "src/components/todos/index.ts"
+  "src/components/games/BucketListSwipe.tsx"
+  "src/components/games/GamesHub.tsx"
+  "src/components/games/MemoryLane.tsx"
+  "src/components/games/MusicMatch.tsx"
+  "src/components/games/PhotoChallenge.tsx"
+  "src/components/games/Trivia.tsx"
+  "src/components/games/WouldYouRather.tsx"
+  "src/components/reactions/ReactionDisplay.tsx"
+  "src/components/reactions/ReactionPicker.tsx"
+  "src/components/reactions/index.ts"
+  "src/hooks/useReactions.ts"
+  "src/hooks/useTodos.ts"
+  "src/hooks/useSocket.ts"
+  "src/hooks/useAppLock.ts"
+  "src/hooks/useScheduledMessages.ts"
+  "src/hooks/useServiceWorker.ts"
+  "src/hooks/usePartnerStatus.ts"
+  "src/lib/app-lock.ts"
+  "src/lib/serviceWorker.ts"
+  "src/data/game-questions.ts"
+  "src/components/app-lock/AppLockGate.tsx"
+  "src/components/app-lock/AppLockSettings.tsx"
+  "src/components/app-lock/LockScreen.tsx"
+  "src/components/app-lock/PinSetup.tsx"
+  "src/components/settings/ThemeSettings.tsx"
+  "src/components/settings/PremiumPortal.tsx"
+  "src/components/video/VideoCallUI.tsx"
+  "src/components/export/ExportDialog.tsx"
+  "src/components/export/index.ts"
+  "src/hooks/useVideoCall.ts"
+  "migrations/"
+  "vitest.config.ts"
+  "vitest.server.config.ts"
+  "src/test/"
+  "Dockerfile.server"
+  "docker-compose.yml"
+  "tsconfig.server.json"
+  "vitest.server.config.ts"
+  "src/server/"
+  "supabase/functions/"
+  "supabase/.temp/"
+  "docs/"
+  "SETUP-COMPLETE.md"
+  "Tasks.md"
+)
+
+echo "Files that may be unused:"
+echo "========================="
+for file in "${UNUSED_FILES[@]}"; do
+  if [ -f "$file" ]; then
+    echo "⚠️  $file"
+  fi
+done
+
+echo ""
+echo "Note: Review these files before deleting!"
+echo "Some may be used but not detected by this script."
+echo ""
+echo "To delete confirmed unused files, run:"
+echo "  rm -rf src/pages/StoryViewPage.tsx"
+echo "  rm -rf src/components/todos/"
+echo "  etc."
