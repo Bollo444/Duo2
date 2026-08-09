@@ -613,10 +613,10 @@ export function LoveMomentsTracker() {
 
                 {/* Content */}
                 <div className="space-y-1.5 pl-1">
-                  <h4 className="text-base font-semibold text-foreground">
+                  <h4 className="text-base font-semibold text-foreground break-words [overflow-wrap:anywhere]">
                     {moment.title}
                   </h4>
-                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                     {moment.description}
                   </p>
                 </div>
@@ -655,7 +655,7 @@ export function LoveMomentsTracker() {
                         <MessageSquare className="w-3 h-3" />
                         Partner Note:
                       </span>
-                      <p className="text-muted-foreground italic">
+                      <p className="text-muted-foreground italic break-words [overflow-wrap:anywhere]">
                         "{moment.partner_comment}"
                       </p>
                     </div>

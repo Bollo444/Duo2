@@ -33,9 +33,9 @@ export function useSocket(options: SocketOptions = {}): UseSocketReturn {
   useEffect(() => {
     if (!autoConnect) return;
 
-    // Initialize socket connection
+    // Initialize socket connection (websocket-only to match the hardened server)
     socketRef.current = io(url, {
-      transports: ['polling', 'websocket'],
+      transports: ['websocket'],
       reconnection: true,
       reconnectionAttempts: 5,
       reconnectionDelay: 1000,

@@ -91,7 +91,7 @@ export function AILoveChronicle({ onExit }: { onExit?: () => void }) {
                 ) : (
                   <div className="space-y-1">
                     <h3 className="font-semibold text-lg">Your Memory Jar Status</h3>
-                    <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
+                    <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed break-words [overflow-wrap:anywhere]">
                       You currently have <strong className="text-indigo-600 dark:text-indigo-400 font-bold">{memoriesCount} saved memories</strong> in your Memory Jar.
                     </p>
                     {memoriesCount === 0 && (
@@ -151,7 +151,7 @@ export function AILoveChronicle({ onExit }: { onExit?: () => void }) {
                   </h3>
                 </div>
 
-                <div className="space-y-4 text-left leading-relaxed text-base sm:text-lg font-medium font-serif opacity-90 whitespace-pre-line pt-2">
+                <div className="space-y-4 text-left leading-relaxed text-base sm:text-lg font-medium font-serif opacity-90 whitespace-pre-line break-words [overflow-wrap:anywhere] pt-2">
                   {storyResult.story}
                 </div>
               </div>

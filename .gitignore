@@ -46,6 +46,13 @@ src/server/dist/
 *.temp
 .cache/
 
+# Local tunnel and orchestration state
+.cloudflared/
+.omc/
+
+# Local development JSON database state
+src/server/db_storage/
+
 # OS files
 Thumbs.db
 .DS_Store

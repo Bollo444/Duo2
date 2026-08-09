@@ -1,5 +1,7 @@
+import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { MessageCircleQuestion, Check } from 'lucide-react';
+import { celebrate } from '@/lib/celebrate';
 
 interface DailyQuestionCardProps {
   questionNumber: number;
@@ -23,6 +25,22 @@ export function DailyQuestionCard({
   const bothAnswered = userAnswer && partnerAnswer;
   const youAnswered = !!userAnswer;
   const partnerAnswered = !!partnerAnswer;
+
+  // Fire a confetti burst the moment both partners have answered - but only
+  // for a genuinely live transition. The seenAnswerRef marks the first time any
+  // answer is observed, so the initial fetch (already-answered from the DB,
+  // however slow) never celebrates - only a completion observed after a
+  // previously-seen partial state does.
+  const prevBothAnsweredRef = useRef<boolean | null>(null);
+  const seenAnswerRef = useRef(false);
+  useEffect(() => {
+    const prev = prevBothAnsweredRef.current;
+    if (prev === false && bothAnswered && seenAnswerRef.current) {
+      celebrate();
+    }
+    if (userAnswer || partnerAnswer) seenAnswerRef.current = true;
+    prevBothAnsweredRef.current = !!bothAnswered;
+  }, [bothAnswered, userAnswer, partnerAnswer]);
   
   return (
     <motion.div

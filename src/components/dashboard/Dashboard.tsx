@@ -167,7 +167,7 @@ export function Dashboard() {
   ];
 
   return (
-    <div className={`fixed inset-0 h-[100dvh] w-screen bg-background flex flex-col overflow-hidden ${showNudgeAnimation ? 'animate-nudge' : ''}`}>
+    <div className={`fixed inset-0 h-[100dvh] w-screen bg-transparent flex flex-col overflow-hidden ${showNudgeAnimation ? 'animate-nudge' : ''}`}>
       {/* ── TOP BAR: time center + 5 scrollable icons + Fullscreen toggle ─────────────── */}
       <header className="flex-shrink-0 z-50 safe-top">
         {/* Time centered with Fullscreen button */}

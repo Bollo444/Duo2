@@ -40,6 +40,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Palette, Type, Heart, Calendar, Loader2, User, Upload, LogOut, Trash2, Bell, Shield, Lock, Key, KeyRound, Copy, Check, Link2, Search, UserPlus, Users, Link, Unlink, RefreshCw, Wrench } from 'lucide-react';
 import { ThemeSettings } from './ThemeSettings';
 import { AppLockSettings } from '../app-lock/AppLockSettings';
+import { CelebrationSettings } from './CelebrationSettings';
 import { isE2EESetup, setPrivacyKey } from '@/lib/crypto';
 import { sendPartnerNotification, requestNotificationPermission } from '@/lib/notifications';
 // import { PremiumPortal } from './PremiumPortal'; // TEMPORARILY DISABLED
@@ -1853,6 +1854,10 @@ export function Settings() {
                 </p>
               )}
             </div>
+
+            <Separator />
+
+            <CelebrationSettings />
 
             <Separator />
 

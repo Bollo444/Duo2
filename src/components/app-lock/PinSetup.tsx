@@ -75,7 +75,7 @@ export function PinSetup({ onComplete, onCancel }: PinSetupProps) {
             <div className="flex flex-col items-center gap-6 py-4">
                   {/* Header */}
                   <div className="flex flex-col items-center gap-1 text-center">
-                        <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center mb-2">
+                        <div className="h-12 w-12 rounded-full bg-primary/10 flex items-center justify-center mb-2 glow-ring">
                               <ShieldCheck className="h-6 w-6 text-primary" />
                         </div>
                         <h2 className="font-semibold text-foreground">
@@ -117,7 +117,7 @@ export function PinSetup({ onComplete, onCancel }: PinSetupProps) {
                                                 key="del"
                                                 onClick={() => handleKeyPress('del')}
                                                 disabled={saving}
-                                                className="h-14 w-14 mx-auto flex items-center justify-center rounded-full bg-muted hover:bg-muted/80 transition-all active:scale-95"
+                                                className="h-14 w-14 mx-auto flex items-center justify-center rounded-full glass-key transition-all active:scale-95"
                                                 aria-label="Delete"
                                           >
                                                 <Delete className="h-4 w-4 text-foreground" />
@@ -130,7 +130,7 @@ export function PinSetup({ onComplete, onCancel }: PinSetupProps) {
                                           whileTap={{ scale: 0.92 }}
                                           onClick={() => handleKeyPress(key)}
                                           disabled={saving || currentPin.length >= PIN_LENGTH}
-                                          className="h-14 w-14 mx-auto flex items-center justify-center rounded-full bg-secondary hover:bg-secondary/80 text-lg font-medium text-foreground transition-all disabled:opacity-50"
+                                          className="h-14 w-14 mx-auto flex items-center justify-center rounded-full glass-key text-lg font-medium text-foreground transition-all disabled:opacity-50"
                                     >
                                           {key}
                                     </motion.button>

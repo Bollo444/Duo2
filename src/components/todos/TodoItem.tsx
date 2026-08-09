@@ -53,7 +53,7 @@ export function TodoItem({ item, onToggle, onDelete }: TodoItemProps) {
           animate={{
             opacity: item.is_completed ? 0.5 : 1,
           }}
-          className={`text-sm text-foreground ${
+          className={`text-sm text-foreground break-words [overflow-wrap:anywhere] ${
             item.is_completed ? 'line-through' : ''
           }`}
         >

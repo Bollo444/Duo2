@@ -168,7 +168,7 @@ export function CalendarView() {
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2 mb-1">
                                 <span className="text-xl">{event.icon}</span>
-                                <h4 className={`font-medium ${event.is_completed ? 'line-through' : ''}`}>
+                                <h4 className={`font-medium break-words [overflow-wrap:anywhere] ${event.is_completed ? 'line-through' : ''}`}>
                                   {event.title}
                                 </h4>
                                 {event.is_completed && (
@@ -180,7 +180,7 @@ export function CalendarView() {
                               </div>
 
                               {event.description && (
-                                <p className="text-sm text-muted-foreground mb-2">
+                                <p className="text-sm text-muted-foreground mb-2 break-words [overflow-wrap:anywhere]">
                                   {event.description}
                                 </p>
                               )}
@@ -194,9 +194,9 @@ export function CalendarView() {
                                   </span>
                                 )}
                                 {event.location && (
-                                  <span className="flex items-center gap-1">
-                                    <MapPin className="h-3 w-3" />
-                                    {event.location}
+                                  <span className="flex items-center gap-1 min-w-0">
+                                    <MapPin className="h-3 w-3 shrink-0" />
+                                    <span className="break-words [overflow-wrap:anywhere]">{event.location}</span>
                                   </span>
                                 )}
                               </div>

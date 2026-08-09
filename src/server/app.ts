@@ -5,7 +5,10 @@ import helmet from 'helmet';
 import { createServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import { requestTracingMiddleware } from './middleware/requestTracing.middleware';
+import { rateLimit } from './middleware/rateLimit.middleware';
 import logger from './logger';
+import { resolveReactions } from '../data/gifCategories';
+import { gifCache } from './gifCache';
 import path from 'path';
 import fs from 'fs';
 
@@ -29,10 +32,46 @@ export class App {
     this.initializeErrorHandling();
   }
 
+  /** True when serving the built dist bundle (prod mode), false in dev. */
+  private isProductionMode(): boolean {
+    const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
+    return process.env.NODE_ENV === 'production' || (hasDist && process.env.NODE_ENV !== 'development');
+  }
+
   private initializeMiddleware(): void {
-    // Security headers
+    // Security headers with a strict-but-compatible CSP
+    // (dev allows inline/eval for the Vite HMR + react-refresh preamble)
+    const isProd = this.isProductionMode();
+
     this.app.use(helmet({
-      contentSecurityPolicy: false, // Disable for development
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: isProd
+            ? ["'self'", 'https://maps.googleapis.com', 'https://maps.gstatic.com']
+            : ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://maps.googleapis.com', 'https://maps.gstatic.com'],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          connectSrc: [
+            "'self'",
+            'https://*.supabase.co',
+            'wss://*.supabase.co',
+            'https://maps.googleapis.com',
+            ...(isProd ? [] : ['ws:', 'wss:']),
+          ],
+          mediaSrc: ["'self'", 'blob:', 'data:', 'https:'],
+          workerSrc: ["'self'", 'blob:'],
+          frameSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }));
 
     // CORS
@@ -50,8 +89,7 @@ export class App {
   }
 
   private async initializeStaticFiles(): Promise<void> {
-    const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
-    const isProduction = process.env.NODE_ENV === 'production' || (hasDist && process.env.NODE_ENV !== 'development');
+    const isProduction = this.isProductionMode();
 
     if (isProduction) {
       logger.info('Serving static files from dist in production');
@@ -81,6 +119,11 @@ export class App {
   }
 
   private initializeRoutes(): void {
+    // Rate limiting: protect external-API and DB-write endpoints from abuse.
+    // Auth is handled client-side by Supabase, so these are the server attack surface.
+    this.app.use('/api/ai', rateLimit({ windowMs: 60_000, max: 30 }));
+    this.app.use('/api/gifs', rateLimit({ windowMs: 60_000, max: 60 }));
+
     // Health check endpoint
     this.app.get('/health', (req: Request, res: Response) => {
       req.logger.info('Health check requested');
@@ -122,7 +165,7 @@ export class App {
       res.json({ not_found: true, data: [] });
     });
 
-    this.app.post('/api/db/:table', (req: Request, res: Response) => {
+    this.app.post('/api/db/:table', rateLimit({ windowMs: 60_000, max: 120 }), (req: Request, res: Response) => {
       const table = req.params.table;
       const { data } = req.body;
       const dbPath = path.join(process.cwd(), 'src/server/db_storage');
@@ -144,6 +187,15 @@ export class App {
       try {
         const query = String(req.query.q || '').trim().toLowerCase();
         const limit = Math.min(Number(req.query.limit) || 12, 24);
+        const cacheKey = `${query}|${limit}`;
+
+        // Serve identical repeat queries straight from the in-memory cache:
+        // no upstream fetch, no CDN probing, no latency.
+        const cached = gifCache.getSearch(cacheKey);
+        if (cached) {
+          res.json({ ...cached, cached: true });
+          return;
+        }
 
         // 1. If KLIPY_API_KEY is available, use KLIPY API
         if (process.env.KLIPY_API_KEY) {
@@ -235,33 +287,9 @@ export class App {
         }
 
         // 3. Multi-source live GIF server search
-        const OTAKU_REACTIONS = [
-          'airkiss', 'angrystare', 'bite', 'bleh', 'blush', 'brofist', 'celebrate', 'cheers', 'clap', 
-          'confused', 'cool', 'cry', 'cuddle', 'dance', 'drool', 'evillaugh', 'facepalm', 'handhold', 
-          'happy', 'headbang', 'hug', 'huh', 'kiss', 'laugh', 'lick', 'love', 'mad', 'nervous', 'no', 
-          'nom', 'nosebleed', 'nuzzle', 'nyah', 'pat', 'peek', 'pinch', 'poke', 'pout', 'punch', 'roll', 
-          'run', 'sad', 'scared', 'shout', 'shrug', 'shy', 'sigh', 'sing', 'sip', 'slap', 'sleep', 
-          'slowclap', 'smack', 'smile', 'smug', 'sneeze', 'sorry', 'stare', 'stop', 'surprised', 
-          'sweat', 'thumbsup', 'tickle', 'tired', 'wave', 'wink', 'woah', 'yawn', 'yay', 'yes'
-        ];
-
-        let matchedReactions: string[] = [];
-        if (!query || query === 'all' || query === 'featured') {
-          matchedReactions = ['love', 'kiss', 'hug', 'cuddle', 'blush', 'happy', 'dance', 'cheers', 'wink'];
-        } else {
-          matchedReactions = OTAKU_REACTIONS.filter(r => r.includes(query) || query.includes(r));
-          if (matchedReactions.length === 0) {
-            if (/kiss|smooch|makeup|xoxo/i.test(query)) matchedReactions = ['kiss', 'airkiss'];
-            else if (/hug|cuddle|embrace|hold/i.test(query)) matchedReactions = ['hug', 'cuddle', 'nuzzle'];
-            else if (/love|heart|romantic|sweet|partner/i.test(query)) matchedReactions = ['love', 'blush', 'handhold'];
-            else if (/happy|joy|smile|yay|woo/i.test(query)) matchedReactions = ['happy', 'yay', 'smile', 'dance'];
-            else if (/dance|party|groove|celebrate/i.test(query)) matchedReactions = ['dance', 'celebrate', 'cheers'];
-            else if (/cry|sad|miss|sorry/i.test(query)) matchedReactions = ['cry', 'sad', 'sorry'];
-            else if (/sleep|night|bed|tired|yawn/i.test(query)) matchedReactions = ['sleep', 'yawn', 'tired'];
-            else if (/hi|hello|wave|bye/i.test(query)) matchedReactions = ['wave', 'wink'];
-            else matchedReactions = ['love', 'happy', 'blush', 'dance', 'kiss'];
-          }
-        }
+        // Reaction mapping lives in the shared src/data/gifCategories config,
+        // which the client picker also imports — categories stay in sync.
+        const matchedReactions = resolveReactions(query);
 
         const fetchCount = Math.min(limit, 12);
         const fetchPromises = Array.from({ length: fetchCount }).map(async (_, idx) => {
@@ -288,11 +316,59 @@ export class App {
 
         const liveFetched = (await Promise.all(fetchPromises)).filter(Boolean) as any[];
 
-        res.json({
-          results: liveFetched,
+        // otakugifs' API can return URLs that are dead or hang (observed with
+        // love/* links stalling in the browser while the CDN is unreachable).
+        // Probe each candidate before returning it so the picker never shows
+        // broken tiles. Verification results are cached: URLs that already
+        // passed (verifiedUrls) skip re-probing, and URLs that just failed
+        // (failedUrls) are skipped until their short cooldown lets the CDN
+        // recover — so a probe that passed but then failed in the browser
+        // doesn't get re-offered for a few minutes.
+        const verified: any[] = [];
+        await Promise.all(
+          liveFetched.map(async (item) => {
+            // Warm URL — already probed recently, reuse without re-checking
+            if (gifCache.isVerified(item.url)) {
+              verified.push(item);
+              return;
+            }
+            // Recent failure — let the CDN cool down before we try again
+            if (gifCache.isFailed(item.url)) {
+              return;
+            }
+            try {
+              const controller = new AbortController();
+              const timer = setTimeout(() => controller.abort(), 4000);
+              const probe = await fetch(item.url, {
+                method: 'GET',
+                headers: { Range: 'bytes=0-0' },
+                signal: controller.signal,
+              });
+              clearTimeout(timer);
+              if (probe.ok) {
+                gifCache.markVerified(item.url);
+                verified.push(item);
+              } else {
+                gifCache.markFailed(item.url);
+              }
+            } catch {
+              // Unreachable or timed out - remember the failure, skip the GIF
+              gifCache.markFailed(item.url);
+            }
+          })
+        );
+
+        const payload = {
+          results: verified,
           source: 'live_gif_server',
-          query
-        });
+          query,
+        };
+        // Never cache an empty result set: it could mask a transient CDN
+        // recovery, so let the next request re-probe and self-heal.
+        if (verified.length > 0) {
+          gifCache.setSearch(cacheKey, payload);
+        }
+        res.json({ ...payload, cached: false });
       } catch (err: any) {
         req.logger.error('Error in /api/gifs/search:', err);
         res.status(500).json({ error: 'Failed to search GIFs' });
@@ -603,13 +679,32 @@ export class App {
 
   private initializeSocketIO(): void {
     const corsOrigin = process.env.SOCKET_CORS_ORIGIN || process.env.CLIENT_URL || 'http://localhost:5173';
-    
+
+    const allowedOrigins = new Set<string>([
+      corsOrigin,
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+      'http://localhost:5173',
+      'http://127.0.0.1:5173',
+    ]);
+
     this.io = new SocketIOServer(this.httpServer, {
       cors: {
-        origin: '*',
-        methods: ['GET', 'POST']
+        origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+          // Allow same-origin (no Origin header, e.g. curl / native clients) and known dev origins
+          if (!origin || allowedOrigins.has(origin)) {
+            callback(null, true);
+          } else {
+            callback(new Error('Origin not allowed by CORS'));
+          }
+        },
+        methods: ['GET', 'POST'],
+        credentials: true,
       },
-      transports: ['websocket', 'polling'],
+      // WebSocket-only: eliminates polling fallback attack surface
+      transports: ['websocket'],
+      pingTimeout: 20000,
+      pingInterval: 25000,
     });
 
     this.io.on('connection', (socket) => {

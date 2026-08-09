@@ -11,6 +11,8 @@ import { useAppLock } from '@/hooks/useAppLock';
 import { toast } from 'sonner';
 import { decryptMessage } from '@/lib/crypto';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
+import { TiltCard } from '@/components/ui/TiltCard';
+import { SafeImage } from '@/components/ui/SafeImage';
 
 interface Message {
   id: string;
@@ -268,12 +270,12 @@ export function MessageBubble({
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.98 }}
           >
-            <img
-              src={message.file_url || ''}
+            <SafeImage
+              src={message.gif_url || message.file_url || ''}
               alt="Shared image"
               referrerPolicy="no-referrer"
               className="rounded-lg max-w-xs cursor-pointer hover:opacity-90 transition-opacity"
-              onClick={() => setImagePreview(message.file_url)}
+              onClick={() => setImagePreview(message.gif_url || message.file_url)}
             />
           </motion.div>
         );
@@ -339,7 +341,7 @@ export function MessageBubble({
             onClick={() => setImagePreview(message.gif_url || message.file_url || null)}
             className="cursor-pointer"
           >
-            <img
+            <SafeImage
               src={message.gif_url || message.file_url || ''}
               alt="GIF"
               referrerPolicy="no-referrer"
@@ -355,7 +357,7 @@ export function MessageBubble({
                 <Lock className="h-3 w-3" /> decrypting...
               </div>
             ) : (
-              <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">
+              <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                 {decryptedContent}
               </p>
             )}
@@ -388,19 +390,35 @@ export function MessageBubble({
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 25 }}
               >
-                <Avatar className="h-8 w-8">
-                  <AvatarImage src={partnerAvatar || ''} />
-                  <AvatarFallback className="bg-gradient-to-br from-primary/80 to-pink-500 text-white text-xs">
-                    {partnerInitials}
-                  </AvatarFallback>
-                </Avatar>
+                {/* 3D tilt-on-hover partner avatar with a subtle glow ring */}
+                <TiltCard
+                  maxTilt={12}
+                  glare={false}
+                  wrapperClassName="perspective-1200 w-fit"
+                  className="rounded-full transition-shadow duration-300 hover:shadow-glow"
+                >
+                  <Avatar className="h-8 w-8 ring-2 ring-white/15">
+                    <AvatarImage src={partnerAvatar || ''} />
+                    <AvatarFallback className="bg-gradient-to-br from-primary/80 to-pink-500 text-white text-xs">
+                      {partnerInitials}
+                    </AvatarFallback>
+                  </Avatar>
+                </TiltCard>
               </motion.div>
             )}
           </div>
         )}
 
-        <div className="relative max-w-[75%]">
-          {/* Message Bubble with Telegram-style tail */}
+        <div className="relative max-w-[75%] min-w-0">
+          {/* Message Bubble with Telegram-style tail — 3D tilt-on-hover with a subtle glow */}
+          <TiltCard
+            maxTilt={5}
+            glare={false}
+            wrapperClassName="perspective-1200 w-fit"
+            className={`transition-shadow duration-300 hover:shadow-glow ${
+              isOwn ? 'rounded-2xl rounded-br-sm' : 'rounded-2xl rounded-bl-sm'
+            }`}
+          >
           <motion.div
             className={`relative px-3 py-2 ${
               isOwn
@@ -482,6 +500,7 @@ export function MessageBubble({
               <ReadReceipt />
             </div>
           </motion.div>
+          </TiltCard>
 
           {/* Reactions Display - Using new database-backed system */}
           <ReactionDisplay messageId={message.id} isOwn={isOwn} />

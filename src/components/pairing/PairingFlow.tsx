@@ -6,6 +6,8 @@ import { Input } from '@/components/ui/input';
 import { Logo } from '@/components/ui/Logo';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Hero3D } from '@/components/ui/Hero3D';
+import { celebrate } from '@/lib/celebrate';
 import { Heart, Copy, Check, Loader2, Link2, Search, UserPlus, LogOut } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -114,6 +116,7 @@ export function PairingFlow() {
         if (existingCouple) {
           // We are already paired with them! Update our profile to match.
           await supabase.from('profiles').update({ is_paired: true }).eq('user_id', profile.user_id);
+          celebrate();
           await refreshProfile();
           toast.success('Successfully paired! 💕');
           setLoading(false);
@@ -143,6 +146,7 @@ export function PairingFlow() {
         supabase.from('profiles').update({ is_paired: true }).eq('user_id', partnerProfile.user_id),
       ]);
 
+      celebrate();
       toast.success('Successfully paired! 💕');
       await refreshProfile();
     } catch (err) {
@@ -153,8 +157,11 @@ export function PairingFlow() {
   };
 
   return (
-    <div className="min-h-screen gradient-soft flex items-center justify-center p-4 relative">
+    <div className="min-h-screen flex items-center justify-center p-4 relative">
       <div className="w-full max-w-lg flex flex-col items-center">
+        {/* 3D heart centerpiece over the cosmic background */}
+        <Hero3D compact className="mb-6" />
+
         <div className="glass-card w-full rounded-2xl p-8 animate-scale-in">
           <div className="flex justify-center mb-8">
             <Logo size="lg" />

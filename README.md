@@ -1,54 +1,59 @@
 <p align="center">
-  <img src="public/hero.png" width="800" alt="DuoConnect Hero Image">
+  <img src="public/hero.gif" width="800" alt="DuoConnect animated UI preview">
 </p>
 
 # 💕 DuoConnect - Your Private Space
 
 > A private, dedicated digital space for couples to stay connected 💑
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![GitHub issues](https://img.shields.io/github/issues/Bollo444/duoconnect)](https://github.com/Bollo444/duoconnect/issues)
-[![GitHub stars](https://img.shields.io/github/stars/Bollo444/duoconnect)](https://github.com/Bollo444/duoconnect/stargazers)
-[![GitHub forks](https://img.shields.io/github/forks/Bollo444/duoconnect)](https://github.com/Bollo444/duoconnect/network)
+**Last updated:** 2026-08-09 · **Branch:** `main` · **Runtime:** Node 20+ (dev-tested on v24)
 
-DuoConnect is a private, dedicated digital space for couples. It allows partners to stay connected through chat, mood sharing, and shared memories, providing a distraction-free environment for your relationship.
+> Animated preview captured from the current running app. Regenerate it with `node scripts/screenshot-hero.mjs` after UI changes. The script requires `ffmpeg` on your `PATH` (or an `FFMPEG_PATH` environment variable).
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![GitHub issues](https://img.shields.io/github/issues/Bollo444/Duo2)](https://github.com/Bollo444/Duo2/issues)
+[![GitHub stars](https://img.shields.io/github/stars/Bollo444/Duo2)](https://github.com/Bollo444/Duo2/stargazers)
+
+DuoConnect is a private, dedicated digital space for couples. It allows partners to stay connected through chat, mood sharing, and shared memories, providing a distraction-free environment for your relationship. The UI is a cinematic, over-the-top romantic experience — cosmic 3D backgrounds, tilt-on-hover cards, confetti celebrations, and glassmorphism everywhere.
 
 ## ✨ Features
 
 - **💑 Pairing System**: Connect securely with your partner using a unique couple code
-- **💬 Real-time Chat**: Send text, photos, and files instantly with Socket.IO
+- **💬 Real-time Chat**: Send text, photos, GIFs, and files instantly with Socket.IO
+- **🎬 GIF Picker**: Category chips (Romance/Everyday/Celebrate/Spicy), live multi-API search, masonry grid, "recently sent" recents row, and full keyboard navigation (arrows + Enter)
 - **😊 Mood Sharing**: Let your partner know how you're feeling with a single click
 - **📸 Media Gallery**: A shared album of all your photos and videos exchanged in chat
 - **👋 Nudge**: Send a gentle "nudge" (animation) to let them know you're thinking of them
-- **⏳ Countdown**: Track time until your next visit or anniversary
+- **⏳ Countdown**: Track time until your next visit or anniversary — with confetti bursts on 30-day / 100-day / 1-year milestones
 - **📅 Shared Calendar**: Plan events and special moments together
 - **📍 Location Sharing**: Share your real-time location temporarily
 - **🎨 Customization**: Personalize your shared space with custom colors, fonts, and chat backgrounds
 - **🔒 App Lock**: Optional PIN protection for extra privacy
 - **❓ Daily Questions**: Answer fun questions together to learn more about each other
 - **✅ Shared Todos**: Create and manage shared tasks and to-do lists
-- **🎉 Message Reactions**: React to messages with emojis
+- **🎉 Message Reactions**: React to messages with emojis and heart pops
 - **⏰ Scheduled Messages**: Schedule messages to send at a future time
 - **📹 Video Calling**: One-on-one video calls with WebRTC signaling
 - **💾 Memory Jar**: Star and save special messages for later
 - **🔔 Push Notifications**: Browser push notifications for new messages and nudges (Web Push API with VAPID)
+- **🤖 AI Features**: Memory stories, date planner, daily questions, image/video generation, and trivia (Google Gemini)
+- **🌌 3D Experience**: Cosmic animated background, tilt-on-hover cards, 3D hero with rotating heart, full-bleed celebration screens with confetti
 - **🎯 Quick-Access Top Bar**: Scrollable icon navigation for Daily Questions, Memory Jar, Todos, Nudge, and Sign Out
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 
-- Node.js 18+
-- npm or yarn
-- Supabase account (free tier works)
+- Node.js 20+ (npm included)
+- A Supabase account (free tier works)
 - Git
 
 ### Installation
 
 ```bash
 # Clone the repository
-git clone https://github.com/Bollo444/duoconnect.git
-cd duoconnect
+git clone https://github.com/Bollo444/Duo2.git
+cd Duo2
 
 # Install dependencies
 npm install
@@ -59,57 +64,53 @@ cp .env.example .env
 # Edit .env with your Supabase credentials
 # (See Environment Configuration section below)
 
-# Run database migrations in Supabase SQL Editor
-# See supabase/migrations/ for all migrations to apply
+# Apply database migrations in the Supabase SQL Editor
+# See supabase/migrations/ (20 migrations) — apply them in filename order
 ```
 
 ### Starting the Application
 
-**Important:** The app requires **both frontend and backend servers** to run.
+The app runs as **one combined server**: Express serves the API, Socket.IO, and AI workers, and mounts the Vite dev middleware so the frontend is served on the same port.
 
 ```bash
-# Terminal 1: Start the backend server (Socket.IO, API, AI workers)
-npm run server:dev
-
-# Terminal 2: Start the frontend development server
 npm run dev
 ```
 
-Visit `http://localhost:8080` to see your app!
+Visit `http://localhost:3000` to see your app!
 
-#### Single-Command Startup
+- `npm run dev` — start the combined dev server (tsx, no file-watch)
+- `npm run server:dev` — same, with hot reload (`tsx watch`)
+- Health check: `curl http://localhost:3000/health`
 
-A convenience script is provided to start both servers with one command:
+### Single-Command Startup
 
-```bash
-./start.sh
-```
-
-This launches the backend on port 3000 and frontend on port 8080 simultaneously.
+`./start.sh` is a convenience launcher for single-instance hosts: it kills any stale server process on its port, then boots the server via `tsx`. **Note:** it is tuned for a specific host (`PORT=9494` kill-check, hardcoded app path) — adjust the path at the top if you use it on another machine.
 
 ### Production Mode (Single Binary)
 
-The backend Express server can serve the built frontend directly, eliminating the need for a separate Vite dev server:
+The backend Express server serves the built frontend directly — one process, no separate Vite server:
 
 ```bash
-# Build frontend
+# Build frontend (vite) + bundle server (esbuild) into dist/server.cjs
 npm run build
 
-# Start the combined server (backend + static frontend on same port)
-npm run server:start
+# Start the combined production server
+npm run start
 ```
 
-The Express server serves `dist/` as static files with an SPA fallback, handling all non-API routes through `index.html`. This is ideal for production deployments where you only need one process.
+The Express server serves `dist/` as static files with an SPA fallback, handling all non-API routes through `index.html`. Ideal for production where you only need one process.
 
 ### Docker Alternative
 
-```bash
-# Start all services (PostgreSQL, Redis, backend) with Docker Compose
-npm run docker:up
+`docker-compose.yml` spins up PostgreSQL (15), Redis (7), and the backend server, all health-checked:
 
-# In another terminal, start frontend
-npm run dev
+```bash
+npm run docker:up    # build + start postgres, redis, server
+npm run docker:down  # stop services
+npm run docker:logs  # tail logs
 ```
+
+The containerized server is built from `Dockerfile.server` (Node 20-alpine, `tsc` build, health-checked on `/health`).
 
 ---
 
@@ -117,12 +118,11 @@ npm run dev
 
 | Document | Description |
 |----------|-------------|
-| **[README.md](README.md)** | Getting started and setup guide |
-| **[CONTRIBUTING.md](docs/CONTRIBUTING.md)** | How to contribute to the project |
-| **[CODE_OF_CONDUCT.md](docs/CODE_OF_CONDUCT.md)** | Community guidelines and conduct |
-| **[SECURITY.md](docs/SECURITY.md)** | Security policy and vulnerability reporting |
-| **[WELCOME.md](docs/WELCOME.md)** | Quick welcome guide for contributors |
-| **[CLAUDE.md](docs/CLAUDE.md)** | Comprehensive development reference |
+| **[README.md](README.md)** | Getting started and setup guide (this file) |
+| **[CONTRIBUTING.md](CONTRIBUTING.md)** | How to contribute to the project |
+| **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** | Community guidelines and conduct |
+| **[SECURITY.md](SECURITY.md)** | Security policy and vulnerability reporting |
+| **[WELCOME.md](WELCOME.md)** | Quick welcome guide |
 
 ---
 
@@ -132,20 +132,21 @@ npm run dev
 - **Framework**: React 18, Vite, TypeScript
 - **UI Library**: shadcn/ui (Radix UI primitives)
 - **Styling**: Tailwind CSS
-- **Animations**: Framer Motion
+- **Animations**: Framer Motion (3D tilt cards, spring pop, animated backgrounds)
 - **Icons**: Lucide React
 - **State Management**: React Query (TanStack) + React Context
 - **Routing**: Wouter (lightweight router)
 - **Validation**: Zod
 
 ### Backend
-- **Database**: Supabase PostgreSQL
+- **Server**: Node.js + Express (single combined process)
+- **Database**: Supabase PostgreSQL (with Row Level Security)
 - **Authentication**: Supabase Auth
-- **Real-time**: Socket.IO
-- **Caching**: Redis (via ioredis)
+- **Real-time**: Socket.IO (WebSocket-only transport with origin validation)
+- **Caching**: Redis (via ioredis; memory-only fallback when unconfigured)
 - **Push Notifications**: Web Push API
-- **AI/LLM**: Groq, OpenAI (optional)
-- **Server**: Node.js + Express
+- **AI/LLM**: Google Gemini (memory stories, date planner, daily questions, image/video, trivia)
+- **GIF APIs**: Giphy, Tenor, Klipy, otakugifs (with server-side URL probing + TTL cache)
 
 ### PWA
 - Vite PWA plugin with Workbox
@@ -156,7 +157,7 @@ npm run dev
 
 ## 🔧 Environment Configuration
 
-All required environment variables are listed below. Copy `.env.example` and fill in your values.
+All required environment variables are listed in `.env.example`. Copy it to `.env` and fill in your values.
 
 ### Supabase (Required)
 ```env
@@ -165,29 +166,24 @@ VITE_SUPABASE_PUBLISHABLE_KEY=your_publishable_key
 VITE_SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your_service_role_secret_key
 ```
-⚠️ **Never** expose `SUPABASE_SERVICE_ROLE_KEY` to the frontend—it's backend-only.
+⚠️ **Never** expose `SUPABASE_SERVICE_ROLE_KEY` to the frontend — it's backend-only.
 
 ### Server Configuration
 ```env
 PORT=3000
 NODE_ENV=development
-CLIENT_URL=http://localhost:8080
-SOCKET_CORS_ORIGIN=http://localhost:8080
+CLIENT_URL=http://localhost:3000
+SOCKET_CORS_ORIGIN=http://localhost:3000
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/duoconnect
 ```
 
-### Redis (Optional for single-instance dev, Required for production)
+### Redis (Optional for single-instance dev, recommended for production)
 ```env
 REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_PASSWORD=
 ```
-Redis is used for Socket.IO adapter in multi-instance deployments.
-
-### Database (Local Development)
-```env
-DATABASE_URL=postgres://postgres:postgres@localhost:5432/duoconnect
-```
-Only needed if running local PostgreSQL for development.
+Without Redis, the server runs in memory-only mode (logging a warning) and keeps working.
 
 ### Web Push Notifications (Optional)
 ```env
@@ -199,23 +195,37 @@ Generate VAPID keys: `npx web-push generate-vapid-keys`
 
 ### AI/LLM Integration (Optional)
 ```env
+GEMINI_API_KEY=your_gemini_api_key
 GROQ_API_KEY=your_groq_api_key
 OPENAI_API_KEY=your_openai_api_key
 ```
-These are used by the AI worker for memory summaries and chat assistance.
+`GEMINI_API_KEY` powers the AI features (memory stories, date planning, image/video generation, trivia). Groq/OpenAI keys are supported as alternates.
+
+### GIF Search (Optional)
+```env
+GIPHY_API_KEY=your_giphy_key
+TENOR_API_KEY=your_tenor_key
+KLIPY_API_KEY=your_klipy_key
+```
+Without keys, the app falls back to the live otakugifs reaction search plus a curated local list.
+
+### Maps (Optional)
+```env
+GOOGLE_MAPS_PLATFORM_KEY=your_maps_platform_key
+```
 
 ---
 
 ## 🗄️ Database Schema
 
-DuoConnect uses Supabase PostgreSQL with Row Level Security (RLS) enabled on all tables.
+DuoConnect uses Supabase PostgreSQL with Row Level Security (RLS) enabled on all tables. Schema lives in `supabase/migrations/` — **20 migrations**, applied in filename order.
 
 ### Core Tables
 
 | Table | Purpose |
 |-------|---------|
 | `profiles` | User profiles (onboarding status, mood, preferences) |
-| `couples` | Couple relationships (pairing, customization, important dates) |
+| `couples` | Couple relationships (pairing, customization, important dates, premium tier, love streak) |
 | `messages` | Chat messages (text, media attachments, starred for memory jar) |
 | `nudges` | Animated nudge signals between partners |
 | `location_shares` | Temporary location sharing sessions |
@@ -229,14 +239,15 @@ DuoConnect uses Supabase PostgreSQL with Row Level Security (RLS) enabled on all
 | `message_reactions` | Emoji reactions to messages |
 | `scheduled_messages` | Messages scheduled for future delivery |
 | `webrtc_signals` | WebRTC signaling data for video calls |
-| `memory_jar` | Starred messages saved to memory (implemented via `messages.is_starred`) |
+| `memory_jar` | Starred messages saved to memory (implemented via `messages.is_starred` + toggle RPC) |
 
 ### Important Database Features
 
-- **Profile Auto-creation**: Database trigger automatically creates profile on user signup (see `supabase/migrations/20260131120000_auto_create_profile.sql`)
+- **Profile Auto-creation**: Database trigger automatically creates a profile on user signup (`20260131120000_auto_create_profile.sql`)
 - **RLS Policies**: All tables have Row Level Security policies that restrict access to the user's own couple only
 - **Realtime**: Messages table is configured for real-time subscriptions
 - **Storage**: Media attachments stored in Supabase Storage buckets
+- **Extra RPCs**: Unpair, memory-jar star toggle, love-streak tracking, gallery PIN, search function
 
 See `supabase/migrations/` for the complete schema definitions and all RLS policies.
 
@@ -245,166 +256,131 @@ See `supabase/migrations/` for the complete schema definitions and all RLS polic
 ## 🏗️ Project Structure
 
 ```
-duoconnect/
+Duo2/
 ├── src/
 │   ├── components/              # Feature-based React components
+│   │   ├── ai/                  # AI feature UIs
 │   │   ├── app-lock/            # PIN-based app lock screen
 │   │   ├── auth/                # Authentication flows (login, signup)
 │   │   ├── calendar/            # Shared calendar & events
-│   │   ├── chat/                # Real-time messaging interface
+│   │   ├── chat/                # Real-time messaging, GIF picker
 │   │   ├── dashboard/           # Main dashboard layout
 │   │   ├── export/              # Data export functionality
 │   │   ├── gallery/             # Media gallery from chat
-│   │   ├── games/               # Couple games (memory, quiz)
+│   │   ├── games/               # Couple games (would-you-rather, truth-or-dare)
 │   │   ├── location/            # Location sharing
 │   │   ├── memories/            # Memory jar (starred messages)
-│   │   ├── onboarding/          # 4-step user onboarding flow
+│   │   ├── moments/             # Love moments tracker
+│   │   ├── notifications/       # Notification center
+│   │   ├── onboarding/          # Onboarding flow with 3D celebration screen
 │   │   ├── pairing/             # Couple pairing UI
 │   │   ├── pwa/                 # Service worker, install prompt
 │   │   ├── questions/           # Daily questions feature
-│   │   ├── reactions/           # Message reactions (nudges, emojis)
+│   │   ├── reactions/           # Message reactions (nudges, emojis, heart pops)
 │   │   ├── scheduling/          # Scheduled messages
 │   │   ├── settings/            # App and profile settings
 │   │   ├── todos/               # Shared to-do lists
-│   │   ├── ui/                  # Reusable UI components (shadcn)
+│   │   ├── ui/                  # Reusable UI components (shadcn, SafeImage)
 │   │   ├── video/               # Video calling interface
 │   │   └── widgets/             # Dashboard widgets (countdown, moods)
+│   ├── data/                    # Shared client/server config & data
+│   │   ├── gifCategories.ts     # Single source of truth for GIF categories (picker + server)
+│   │   └── game-questions.ts    # Game question banks
 │   ├── hooks/                   # Custom React hooks
 │   │   ├── useAuth.tsx          # Authentication state
 │   │   ├── useSocket.tsx        # Socket.IO connection
 │   │   ├── useTheme.tsx         # Theme & customization
-│   │   ├── useCalendarEvents.ts # Calendar management
-│   │   ├── useDailyQuestion.ts  # Daily question logic
-│   │   ├── useReactions.ts      # Message reactions
-│   │   ├── useScheduledMessages.ts # Scheduled messages
-│   │   ├── useVideoCall.ts      # Video calling WebRTC
-│   │   ├── useServiceWorker.ts  # PWA service worker
-│   │   └── [other hooks]
+│   │   └── [feature hooks]      # Calendar, questions, reactions, video, etc.
 │   ├── pages/                   # Route-level pages
-│   │   ├── Index.tsx            # Home/dashboard page
-│   │   ├── NotFound.tsx         # 404 page
-│   │   ├── Todos.tsx            # Todos list page
-│   │   └── StoryViewPage.tsx    # Media story viewer (unused)
-│   ├── lib/                     # Utilities
-│   │   ├── app-lock.ts          # PIN storage & verification
-│   │   ├── crypto.ts            # Encryption utilities
-│   │   ├── service-worker.ts    # Service worker registration
-│   │   ├── utils.ts             # Common helpers
-│   │   └── notifications.ts     # Push notification utils
-│   ├── integrations/            # Third-party service clients
-│   │   └── supabase/
-│   │       ├── client.ts        # Supabase client singleton
-│   │       ├── types.ts         # TypeScript database types
-│   │       └── admin.ts         # Admin client (service role)
-│   ├── server/                  # Node.js backend server
-│   │   ├── server.ts            # Socket.IO server setup
-│   │   ├── app.ts               # Express app & API routes
+│   ├── lib/                     # Utilities (app-lock, crypto, service-worker, notifications)
+│   ├── integrations/supabase/   # Supabase client, types, admin
+│   ├── server/                  # Node.js backend (Express + Socket.IO + AI)
+│   │   ├── server.ts            # Entry point
+│   │   ├── app.ts               # Express app, API routes, security middleware, GIF search
+│   │   ├── gifCache.ts          # In-memory TTL cache for verified GIF URLs & searches
+│   │   ├── gemini.ts            # Gemini AI integrations
+│   │   ├── notifications.ts     # Web push notification helpers
 │   │   ├── redis.ts             # Redis adapter configuration
-│   │   └── workers/             # Background workers
-│   │       ├── ai.worker.ts     # AI memory summaries (placeholder)
-│   │       └── notification.worker.ts # Push notification sender
+│   │   └── logger.ts            # Structured logger
 │   └── test/                    # Test setup & utilities
-│       ├── setup.ts             # Vitest configuration
-│       ├── server-setup.ts      # Server test helpers
-│       └── mocks/               # Test mocks (supabase.ts, etc.)
 ├── supabase/
-│   ├── migrations/              # Database schema migrations (21 migrations)
+│   ├── migrations/              # Database schema migrations (20)
 │   └── functions/               # Supabase Edge Functions
 │       ├── send-push-notification
 │       ├── send-scheduled-messages
 │       ├── stripe-checkout
 │       └── stripe-webhook
-├── scripts/                     # Utility shell scripts
-│   ├── generate-migration.sh
-│   ├── backup-db.sh
-│   ├── cleanup-logs.sh
-│   └── deploy.sh
-├── public/                      # Static assets
-│   ├── manifest.json            # PWA manifest
-│   └── icons/                   # App icons for PWA
+├── scripts/                     # Utility scripts
+├── public/                      # Static assets (hero image, PWA icons, manifest)
 ├── .env.example                 # Environment variable template
-├── docker-compose.yml           # Dev environment containers
-├── Dockerfile.server            # Backend server Docker image
-├── vite.config.ts               # Vite + PWA configuration
-├── tailwind.config.js           # Tailwind CSS + shadcn themes
+├── docker-compose.yml           # Postgres + Redis + server dev environment
+├── Dockerfile.server            # Backend server Docker image (Node 20)
+├── vite.config.ts               # Vite config (port 8080 standalone, vendor chunk splitting)
+├── tailwind.config.ts           # Tailwind CSS + shadcn themes
 ├── components.json              # shadcn/ui component registry
-├── tsconfig.json                # TypeScript configuration
-├── package.json                 # Dependencies & npm scripts
-└── index.html                   # App entry point
+├── tsconfig*.json               # TypeScript configurations
+└── package.json                 # Dependencies & npm scripts
 ```
 
 ---
 
 ## 🧪 Testing
 
+Tests use **Vitest** — client tests in `src/`, server tests in `src/server/`.
+
 ```bash
-# Run all tests (frontend)
-npm run test
-
-# Run tests in watch mode
-npm run test:watch
-
-# Run only frontend tests
-npm run test:client
-
-# Run only server tests (if any)
-npm run test:server
+npm run test          # Run everything
+npm run test:watch    # Watch mode
+npm run test:client   # Frontend tests (vitest run src)
+npm run test:server   # Server tests (vitest --config vitest.server.config.ts)
 ```
 
-Tests use **Vitest** with React Testing Library. Test setup is in `src/test/setup.ts`.
+Server tests currently cover the GIF TTL cache (`src/server/gifCache.test.ts`).
 
 ---
 
 ## 🧹 Linting & Code Quality
 
 ```bash
-# ESLint (configured in eslint.config.js)
 npm run lint
 ```
+
+ESLint is configured in `eslint.config.js`.
 
 ---
 
 ## 🚢 Deployment
 
-DuoConnect is designed to be deployed as two separate services:
-1. **Frontend**: Static build hosted on Vercel, Netlify, or Cloudflare Pages
-2. **Backend**: Node.js server on Railway, Render, Fly.io, or cloud VPS
+The production build is a **single combined binary** (`dist/server.cjs`) that serves both the API and the built frontend:
+
+```bash
+npm run build   # vite build && esbuild server bundle → dist/server.cjs
+npm run start   # NODE_ENV=production node dist/server.cjs
+```
+
+Deployable to Railway, Render, Fly.io, a VPS, or any Node-capable container host (see `Dockerfile.server`).
 
 ### Production Checklist
 
-1. ✅ Build both frontend and server
-   ```bash
-   npm run build
-   npm run server:build
-   ```
-
+1. ✅ Build the combined server: `npm run build`
 2. ✅ Set production environment variables (see Environment Configuration section)
-
-3. ✅ Deploy frontend to hosting service (set VITE_* env vars there)
-
-4. ✅ Deploy backend server to hosting service (set service role keys and other server env vars)
-
-5. ✅ Run all database migrations in production Supabase project via SQL Editor
-
-6. ✅ Enable Realtime on `messages` table in Supabase
-
-7. ✅ Configure storage bucket policies for media uploads
-
-8. ✅ Set up CORS and redirects in Supabase Auth:
+3. ✅ Run all database migrations in your production Supabase project via the SQL Editor (in filename order)
+4. ✅ Enable Realtime on the `messages` table in Supabase
+5. ✅ Configure storage bucket policies for media uploads
+6. ✅ Set up CORS and redirects in Supabase Auth:
    - Allowed redirect URLs: `https://yourdomain.com/*`
-   - Trusted origins for CORS: frontend origin
+   - Trusted origins for CORS: your frontend origin
+7. ✅ Enable SSL/HTTPS everywhere (mandatory for security)
 
-9. ✅ Configure custom domain in Supabase Auth
+### Cloudflare Zero Trust Tunnel (optional)
 
-10. ✅ Enable SSL/HTTPS everywhere (mandatory for security)
+For exposing a local dev instance to the internet without port forwarding, a `cloudflared` Zero Trust tunnel works well. Add your hostname to `vite.config.ts` → `server.allowedHosts` (e.g. `"duo2.example.com"`), then point the tunnel at `http://127.0.0.1:3000`.
 
 ### Docker Deployment
 
 ```bash
-# Build production images
 docker build -f Dockerfile.server -t duoconnect-server .
-
-# Or use docker-compose
+# or
 docker-compose up -d
 ```
 
@@ -414,43 +390,36 @@ docker-compose up -d
 
 - **Authentication**: Supabase Auth (email/password) with email confirmation
 - **Data Isolation**: Row Level Security (RLS) on all tables ensures users only see their couple's data
+- **Strict CSP**: Helmet-configured Content-Security-Policy (inline/eval only in dev for HMR)
+- **Rate Limiting**: External-API and DB-write endpoints (`/api/ai`, `/api/gifs`, POST `/api/db`) are rate-limited
+- **WebSocket-only Socket.IO**: No polling fallback; origins validated against an allowlist
+- **GIF URL Verification**: Server probes CDN URLs before returning them; verified/failed URLs are cached (TTL) so broken GIFs heal
 - **Encryption**: Client-side encryption available for sensitive app lock data
 - **Service Role Key**: Never exposed to frontend, backend-only
-- **CORS**: Strictly configured for trusted origins only
-- **RLS Policies**: See `supabase/migrations/` for policy definitions
 - **App Lock**: Optional PIN protection (stored encrypted in localStorage)
 - **Private by Default**: No public content; all data scoped to paired couples
 
-Report security vulnerabilities via GitHub Security Advisories. See [SECURITY.md](docs/SECURITY.md) for details.
+Report security vulnerabilities via GitHub Security Advisories. See [SECURITY.md](SECURITY.md) for details.
 
 ---
 
 ## 🔧 Development Commands Reference
 
-### Frontend
 ```bash
-npm run dev          # Start Vite dev server (http://localhost:8080)
-npm run build        # Build for production (dist/)
-npm run preview      # Preview production build locally
-npm run test         # Run all tests
-npm run test:watch   # Tests in watch mode
+npm run dev          # Combined dev server (backend + Vite middleware) → http://localhost:3000
+npm run server:dev   # Same, with hot reload (tsx watch)
+npm run build        # Production build: vite build + esbuild server bundle
+npm run start        # Run the production build (dist/server.cjs)
+npm run server:build # Type-check & compile server with tsc
+npm run server:start # Run tsc-compiled server (dist/server/server.js)
+npm run test         # All tests
+npm run test:watch   # Watch mode
 npm run test:client  # Frontend tests only
 npm run test:server  # Server tests only
 npm run lint         # ESLint check
-```
-
-### Backend Server
-```bash
-npm run server:dev   # Start backend with hot reload (http://localhost:3000)
-npm run server:build # Build server for production
-npm run server:start # Start production server
-```
-
-### Docker
-```bash
-npm run docker:up    # Start all services
-npm run docker:down  # Stop services
-npm run docker:logs  # View logs
+npm run docker:up    # Start Docker services
+npm run docker:down  # Stop Docker services
+npm run docker:logs  # View Docker logs
 ```
 
 ---
@@ -461,17 +430,18 @@ npm run docker:logs  # View logs
 
 | Component | File | Purpose |
 |-----------|------|---------|
-| `Chat` | `src/components/chat/Chat.tsx` | Real-time messaging UI |
-| `OnboardingFlow` | `src/components/onboarding/` | 4-step onboarding |
-| `MediaGallery` | `src/components/gallery/MediaGallery.tsx` | Photo/video gallery |
-| `Dashboard` | `src/components/dashboard/Dashboard.tsx` | Main dashboard layout |
+| `Chat` | `src/components/chat/` | Real-time messaging UI + GIF picker |
+| `GifPicker` | `src/components/chat/GifPicker.tsx` | Category chips, masonry grid, recents, keyboard navigation |
+| `OnboardingFlow` | `src/components/onboarding/` | Onboarding with 3D celebration screen + confetti |
+| `MediaGallery` | `src/components/gallery/` | Photo/video gallery |
+| `Dashboard` | `src/components/dashboard/` | Main dashboard layout |
 | `PairingUI` | `src/components/pairing/` | Couple code/pairing flow |
-| `AppLock` | `src/components/app-lock/PinLockScreen.tsx` | PIN protection |
-| `CountdownWidget` | `src/components/widgets/CountdownWidget.tsx` | Date countdown |
-| `MoodWidget` | `src/components/widgets/MoodWidget.tsx` | Mood sharing |
-| `LocationView` | `src/components/location/LocationView.tsx` | Location sharing |
-| `VideoCallUI` | `src/components/video/VideoCallUI.tsx` | Video call interface |
-| `InstallPrompt` | `src/components/pwa/InstallPrompt.tsx` | PWA install banner |
+| `AppLock` | `src/components/app-lock/` | PIN protection |
+| `CountdownWidget` | `src/components/widgets/` | Anniversary countdown + milestone confetti |
+| `MoodWidget` | `src/components/widgets/` | Mood sharing |
+| `VideoCallUI` | `src/components/video/` | Video call interface |
+| `SafeImage` | `src/components/ui/SafeImage.tsx` | Image with graceful error fallback |
+| `InstallPrompt` | `src/components/pwa/` | PWA install banner |
 
 ### Key Hooks
 
@@ -479,13 +449,10 @@ npm run docker:logs  # View logs
 |------|------|---------|
 | `useAuth` | `src/hooks/useAuth.tsx` | Authentication state & methods |
 | `useSocket` | `src/hooks/useSocket.tsx` | Socket.IO connection & events |
-| `useQueryClient` | `src/hooks/useQueryClient.ts` | React Query client |
+| `useTheme` | `src/hooks/useTheme.tsx` | Theme & customization |
 | `useCalendarEvents` | `src/hooks/useCalendarEvents.ts` | CRUD for calendar events |
 | `useDailyQuestion` | `src/hooks/useDailyQuestion.ts` | Daily question logic |
-| `useReactions` | `src/hooks/useReactions.ts` | Message reactions |
-| `useScheduledMessages` | `src/hooks/useScheduledMessages.ts` | Scheduled messages |
 | `useVideoCall` | `src/hooks/useVideoCall.ts` | WebRTC video calls |
-| `useServiceWorker` | `src/hooks/useServiceWorker.tsx` | PWA registration |
 
 ### Socket.IO Events
 
@@ -497,6 +464,20 @@ npm run docker:logs  # View logs
 | `location:shared` | Server → Client | Location share URL |
 | `couple:updated` | Server → Client | Couple data changed |
 | `video:invite` | Both | Video call invitation |
+| `emoji-pop` | Both | Real-time heart/emoji pops |
+
+---
+
+## 📅 Changelog
+
+### 2026-08-09 — UI/UX Overhaul, GIF Upgrade & Hardening
+- **Cinematic 3D UI**: cosmic animated background, tilt-on-hover cards, 3D hero with rotating heart, full-bleed celebration screen with confetti, camera-drift parallax
+- **GIF picker rebuilt**: shared category config (`src/data/gifCategories.ts`), masonry grid with hover pop, romantic no-results state, persisted "recently sent" row, full keyboard navigation (arrows, Enter, Home/End)
+- **Server-side GIF reliability**: URL probing with in-memory TTL cache (`src/server/gifCache.ts`) — verified URLs skip re-probing, failed URLs cool down, repeat searches served instantly
+- **Security hardening**: strict CSP via Helmet, rate limiting on `/api/ai`, `/api/gifs`, `/api/db`, WebSocket-only Socket.IO with origin validation, Vite `manualChunks` vendor splitting
+- **Fixes**: overflow-safe text wrapping app-wide, `SafeImage` graceful image fallback
+- **Infra**: Cloudflare Zero Trust tunnel support (`allowedHosts`), dev now runs as a single combined server on `:3000`
+- **README preview**: Replaced the outdated static hero with a real animated UI capture (`public/hero.gif`); `public/hero.png` remains the static social-preview fallback
 
 ---
 
@@ -509,7 +490,7 @@ We welcome contributions! Here's how you can help:
 3. 💻 **Submit code** - Fix bugs or add features (fork & PR)
 4. 📝 **Improve docs** - Enhance documentation
 
-See our [Contributing Guide](docs/CONTRIBUTING.md) for detailed guidelines.
+See our [Contributing Guide](CONTRIBUTING.md) for detailed guidelines.
 
 ### Code Style
 
@@ -547,9 +528,8 @@ This project is licensed under the [MIT License](LICENSE).
 
 ## 💬 Support
 
-- 💬 **Discussions**: [GitHub Discussions](https://github.com/Bollo444/duoconnect/discussions)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/Bollo444/duoconnect/issues)
-- 📖 **Docs**: See `docs/CLAUDE.md` for comprehensive developer reference
+- 🐛 **Issues**: [GitHub Issues](https://github.com/Bollo444/Duo2/issues)
+- 💖 Found this useful? Star the repo and share it with someone you love
 
 ---
 

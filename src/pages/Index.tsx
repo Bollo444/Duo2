@@ -3,15 +3,16 @@ import { AuthForm } from '@/components/auth/AuthForm';
 import { PairingFlow } from '@/components/pairing/PairingFlow';
 import { Dashboard } from '@/components/dashboard/Dashboard';
 import { OnboardingFlow } from '@/components/onboarding/OnboardingFlow';
-import { Loader2, Heart } from 'lucide-react';
+import { Hero3D } from '@/components/ui/Hero3D';
+import { Loader2 } from 'lucide-react';
 
 const Index = () => {
   const { user, profile, couple, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="min-h-screen gradient-soft flex flex-col items-center justify-center">
-        <Heart className="h-16 w-16 text-primary animate-pulse-heart mb-4" />
+      <div className="min-h-screen flex flex-col items-center justify-center">
+        <Hero3D compact className="mb-6" />
         <Loader2 className="h-6 w-6 animate-spin text-primary" />
       </div>
     );

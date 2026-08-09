@@ -70,7 +70,7 @@ export function ScheduledMessages() {
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm text-foreground line-clamp-2">
+                      <p className="text-sm text-foreground line-clamp-2 break-words [overflow-wrap:anywhere]">
                         {message.content || `[${message.message_type}]`}
                       </p>
                       <div className="flex items-center gap-2 mt-2">

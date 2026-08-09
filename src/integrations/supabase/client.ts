@@ -627,7 +627,9 @@ class MockQueryBuilder {
 // ----------------------------------------------------------------------------
 const socketUrl = import.meta.env.VITE_SERVER_URL || window.location.origin || '/';
 export const globalSocket = io(socketUrl, {
-  transports: ['polling', 'websocket'],
+  // Server is websocket-only (see app.ts Socket.IO config); matching it here
+  // avoids the failed polling handshake noise (400s) on every connect.
+  transports: ['websocket'],
   autoConnect: true,
 });
 

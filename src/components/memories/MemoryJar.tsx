@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Star, X, Loader2, Heart, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { SafeImage } from '@/components/ui/SafeImage';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
 
@@ -90,16 +91,16 @@ export function MemoryJar({ isOpen, onClose }: MemoryJarProps) {
     switch (msg.message_type) {
       case 'image':
         return (
-          <img
-            src={msg.file_url || ''}
+          <SafeImage
+            src={msg.gif_url || msg.file_url || ''}
             alt="Memory"
             className="w-full h-32 object-cover rounded-lg"
           />
         );
       case 'gif':
         return (
-          <img
-            src={msg.gif_url || ''}
+          <SafeImage
+            src={msg.gif_url || msg.file_url || ''}
             alt="GIF memory"
             className="w-full h-32 object-cover rounded-lg"
           />
@@ -113,7 +114,7 @@ export function MemoryJar({ isOpen, onClose }: MemoryJarProps) {
         );
       default:
         return (
-          <p className="text-sm leading-relaxed">
+          <p className="text-sm leading-relaxed break-words [overflow-wrap:anywhere]">
             {msg.content}
           </p>
         );

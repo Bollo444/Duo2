@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTodoLists, useTodoItems } from '@/hooks/useTodos';
+import { celebrate } from '@/lib/celebrate';
 import { TodoItem } from './TodoItem';
 import { TodoInput } from './TodoInput';
 import { TodoListSelector } from './TodoListSelector';
@@ -18,6 +19,22 @@ export function TodoList() {
   // Auto-select first list
   const activeListId = selectedListId || lists[0]?.id || null;
   const activeList = lists.find((l) => l.id === activeListId);
+
+  // Fire a confetti burst when a list reaches 100% completion (live transition
+  // only - loading an already-complete list, or items hydrating from the DB,
+  // doesn't celebrate). The seenItemsRef marks the first time items appear, so
+  // only a completion observed after a previously-seen list state fires.
+  const isComplete = totalCount > 0 && completedCount === totalCount;
+  const prevCompleteRef = useRef<boolean | null>(null);
+  const seenItemsRef = useRef(false);
+  useEffect(() => {
+    const prev = prevCompleteRef.current;
+    if (prev === false && isComplete && seenItemsRef.current) {
+      celebrate();
+    }
+    if (totalCount > 0) seenItemsRef.current = true;
+    prevCompleteRef.current = isComplete;
+  }, [isComplete, totalCount]);
 
   if (listsLoading) {
     return (

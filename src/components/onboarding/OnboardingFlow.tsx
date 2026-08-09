@@ -11,6 +11,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Hero3D } from '@/components/ui/Hero3D';
+import { ConfettiBurst } from '@/components/ui/ConfettiBurst';
+import { useWelcomeVoiceNote } from '@/hooks/useWelcomeVoiceNote';
+import { getCelebrationIntensity } from '@/lib/celebrate';
+import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Heart, 
   Sparkles, 
@@ -27,7 +32,8 @@ import {
   Loader2, 
   Link2,
   Crown,
-  LogOut
+  LogOut,
+  Volume2
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from 'sonner';
@@ -127,9 +133,17 @@ const THEME_PRESETS = [
 
 export function OnboardingFlow() {
   const [currentStep, setCurrentStep] = useState(0);
-  const { profile, refreshProfile, signOut } = useAuth();
+  const { profile, partner, couple, refreshProfile, signOut } = useAuth();
   const { updateTheme } = useTheme();
   const navigate = useNavigate();
+
+  // Celebration intensity (Off / Subtle / Full) governs confetti + voice note
+  const celebrationIntensity = getCelebrationIntensity(couple?.id);
+  const celebrationsOn = celebrationIntensity !== 'off';
+
+  // Soft one-shot "Welcome home" voice note from the partner on the celebration screen
+  const partnerName = partner?.display_name || partner?.username || null;
+  const isSpeaking = useWelcomeVoiceNote(partnerName, currentStep === 4 && celebrationsOn);
 
   // Onboarding state
   const [displayName, setDisplayName] = useState('');
@@ -526,11 +540,92 @@ export function OnboardingFlow() {
     }
   };
 
-  const CurrentIcon = steps[currentStep].icon;
+  // ─── Full-bleed celebration screen when onboarding is complete ───────────
+  if (currentStep === 4) {
+    return (
+      <div className="min-h-screen relative overflow-hidden flex flex-col items-center justify-center p-6 text-center">
+        {/* Ambient glow lights over the cosmic background */}
+        <div className="absolute top-1/4 left-1/4 w-80 h-80 bg-pink-500/15 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-500/15 rounded-full blur-3xl pointer-events-none" />
+
+        {/* One-shot confetti burst over everything */}
+        {celebrationsOn && <ConfettiBurst />}
+
+        <motion.div
+          initial={{ opacity: 0, scale: 0.92, y: 20 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 flex flex-col items-center"
+        >
+          <Hero3D parallax />
+
+          {/* Animated voice-note indicator while the welcome message plays */}
+          <AnimatePresence>
+            {isSpeaking && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                className="mt-8 flex items-center gap-2.5 rounded-full bg-background/40 backdrop-blur-xl border border-white/15 px-4 py-2 shadow-glow"
+              >
+                <Volume2 className="h-4 w-4 text-primary" />
+                <span className="text-xs text-foreground/80 font-medium">
+                  {partnerName ? `${partnerName} sent you a voice note…` : 'You have a voice note…'}
+                </span>
+                <span className="flex items-end gap-0.5 h-3" aria-hidden>
+                  {[0, 1, 2, 3].map((i) => (
+                    <motion.span
+                      key={i}
+                      className="w-0.5 rounded-full bg-primary"
+                      animate={{ height: [3, 12, 3] }}
+                      transition={{ duration: 0.8, repeat: Infinity, delay: i * 0.12, ease: 'easeInOut' }}
+                    />
+                  ))}
+                </span>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <h3 className="text-3xl font-elegant font-bold text-foreground mt-12">
+            Your Private World is Ready!
+          </h3>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed mt-3">
+            Congratulations! DuoConnect has linked your identities and initialized your customized theme. Enter your private sanctuary to begin chatting, logging moments, and playing games.
+          </p>
+
+          <div className="mt-10 flex flex-col items-center gap-4">
+            <Button
+              onClick={handleEnterPrivateSpace}
+              disabled={loading}
+              variant="ghost"
+              className="rounded-full px-10 py-5 h-auto bg-background/45 backdrop-blur-2xl border border-white/25 text-foreground font-semibold text-base shadow-glow hover:bg-background/65 hover:shadow-2xl transition-all"
+            >
+              {loading ? (
+                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+              ) : (
+                <Heart className="h-5 w-5 mr-2 text-primary" />
+              )}
+              Enter Our Private Space
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => signOut()}
+              className="text-muted-foreground hover:text-foreground bg-background/50 backdrop-blur-sm rounded-full shadow-sm border border-border/20 px-6 py-2 h-auto"
+            >
+              <LogOut className="h-4 w-4 mr-2" />
+              Sign Out
+            </Button>
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 gradient-romantic-soft relative overflow-hidden">
-      {/* Decorative background lights */}
+    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+      {/* Decorative background lights (over the cosmic layer) */}
       <div className="absolute top-1/4 left-1/4 w-72 h-72 bg-pink-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />
 
@@ -547,9 +642,7 @@ export function OnboardingFlow() {
           </div>
           
           <div className="flex justify-center mb-4">
-            <div className="p-4 rounded-full bg-primary/10 text-primary">
-              <CurrentIcon className="h-8 w-8 animate-pulse-heart" />
-            </div>
+            <Hero3D compact />
           </div>
           
           <CardTitle className="text-2xl font-elegant font-semibold text-foreground">
@@ -787,25 +880,6 @@ export function OnboardingFlow() {
               </div>
             )}
 
-            {/* STEP 5: SUCCESS */}
-            {currentStep === 4 && (
-              <div className="text-center space-y-5 py-4">
-                <div className="flex justify-center">
-                  <div className="relative">
-                    <div className="absolute inset-0 rounded-full bg-primary/20 blur-xl scale-125 animate-pulse" />
-                    <div className="relative z-10 w-20 h-20 rounded-full bg-gradient-to-br from-rose-400 to-pink-500 flex items-center justify-center shadow-lg">
-                      <Heart className="h-10 w-10 text-white fill-white animate-pulse-heart" />
-                    </div>
-                  </div>
-                </div>
-                
-                <h3 className="text-xl font-bold text-foreground">Your Private World is Ready!</h3>
-                <p className="text-sm text-muted-foreground max-w-sm mx-auto leading-relaxed">
-                  Congratulations! DuoConnect has linked your identities and initialized your customized theme. Enter your private sanctuary to begin chatting, logging moments, and playing games.
-                </p>
-              </div>
-            )}
-
           </div>
 
           {/* CONTROL NAVIGATION */}
@@ -826,16 +900,7 @@ export function OnboardingFlow() {
               <Button variant="link" onClick={saveProfileNoPair} className="text-muted-foreground hover:text-primary">
                 Pair Later (Skip for now)
               </Button>
-            ) : (
-              <Button 
-                onClick={handleEnterPrivateSpace} 
-                disabled={loading}
-                className="w-full gradient-romantic text-primary-foreground h-12 text-base font-semibold shadow-md"
-              >
-                {loading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                Enter Our Private Space
-              </Button>
-            )}
+            ) : null}
           </div>
 
         </CardContent>

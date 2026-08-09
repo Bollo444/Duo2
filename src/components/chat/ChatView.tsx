@@ -9,7 +9,9 @@ import { DailyQuestionCard } from './DailyQuestionCard';
 import { ExportDialog } from '@/components/export';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { Heart, Loader2, ChevronDown, Phone, Video, MoreVertical, Download } from 'lucide-react';
+import { Loader2, ChevronDown, Phone, Video, MoreVertical, Download } from 'lucide-react';
+import { TiltCard } from '@/components/ui/TiltCard';
+import { Hero3D } from '@/components/ui/Hero3D';
 import { motion, AnimatePresence } from 'framer-motion';
 import { format, isToday, isYesterday, isSameDay } from 'date-fns';
 import { ScheduledMessages } from '@/components/scheduling';
@@ -455,12 +457,20 @@ export function ChatView() {
       {/* Sleek Chat Header */}
       <div className="flex-shrink-0 px-4 py-3 border-b border-border/40 bg-background/60 backdrop-blur-md flex items-center justify-between z-10 shadow-sm">
         <div className="flex items-center gap-2.5">
-          <Avatar className="h-9 w-9 ring-2 ring-primary/10">
-            <AvatarImage src={partner?.avatar_url || ''} />
-            <AvatarFallback className="bg-primary/5 text-primary text-sm font-semibold">
-              {partnerInitials}
-            </AvatarFallback>
-          </Avatar>
+          {/* 3D tilt-on-hover partner avatar with a subtle glow ring */}
+          <TiltCard
+            maxTilt={8}
+            glare={false}
+            wrapperClassName="perspective-1200 w-fit"
+            className="rounded-full transition-shadow duration-300 hover:shadow-glow"
+          >
+            <Avatar className="h-9 w-9 ring-2 ring-primary/10">
+              <AvatarImage src={partner?.avatar_url || ''} />
+              <AvatarFallback className="bg-primary/5 text-primary text-sm font-semibold">
+                {partnerInitials}
+              </AvatarFallback>
+            </Avatar>
+          </TiltCard>
           <div className="flex flex-col">
             <span className="text-sm font-semibold tracking-tight text-foreground">
               {partner?.display_name || partner?.username || 'Partner'}
@@ -606,20 +616,7 @@ export function ChatView() {
                   );
                 })}
 
-                <motion.div
-                  animate={{
-                    scale: [1, 1.1, 1],
-                    rotate: [0, 5, -5, 0]
-                  }}
-                  transition={{
-                    duration: 2,
-                    repeat: Infinity,
-                    repeatType: 'reverse'
-                  }}
-                  className="mt-8"
-                >
-                  <Heart className="h-20 w-20 text-primary/30 mb-4" />
-                </motion.div>
+                <Hero3D compact className="mt-8 mb-4" />
                 <h3 className="font-elegant text-xl text-foreground mb-2">
                   Start Your Conversation
                 </h3>

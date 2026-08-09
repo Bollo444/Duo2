@@ -77,7 +77,7 @@ export function LockScreen({ onUnlockBiometric, onUnlockPin }: LockScreenProps) 
                         initial={{ opacity: 0 }}
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-background/95 backdrop-blur-xl"
+                        className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-background/80 backdrop-blur-2xl"
                   >
                         <div className="flex flex-col items-center gap-4 text-center p-8">
                               <div className="h-16 w-16 rounded-full bg-destructive/10 flex items-center justify-center">
@@ -106,7 +106,7 @@ export function LockScreen({ onUnlockBiometric, onUnlockPin }: LockScreenProps) 
                         transition={{ delay: 0.1 }}
                         className="flex flex-col items-center gap-3 mb-10"
                   >
-                        <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center">
+                        <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center glow-ring">
                               <Lock className="h-8 w-8 text-primary" />
                         </div>
                         <h1 className="text-xl font-semibold text-foreground">DuoConnect is locked</h1>
@@ -164,7 +164,7 @@ export function LockScreen({ onUnlockBiometric, onUnlockPin }: LockScreenProps) 
                                                 key="del"
                                                 onClick={() => handleKeyPress('del')}
                                                 disabled={loading}
-                                                className="h-16 w-16 mx-auto flex items-center justify-center rounded-full bg-muted hover:bg-muted/80 transition-all active:scale-95 disabled:opacity-50"
+                                                className="h-16 w-16 mx-auto flex items-center justify-center rounded-full glass-key transition-all active:scale-95 disabled:opacity-50"
                                                 aria-label="Delete"
                                           >
                                                 <Delete className="h-5 w-5 text-foreground" />
@@ -177,7 +177,7 @@ export function LockScreen({ onUnlockBiometric, onUnlockPin }: LockScreenProps) 
                                           whileTap={{ scale: 0.92 }}
                                           onClick={() => handleKeyPress(key)}
                                           disabled={loading || pin.length >= 6}
-                                          className="h-16 w-16 mx-auto flex items-center justify-center rounded-full bg-secondary hover:bg-secondary/80 text-xl font-medium text-foreground transition-all disabled:opacity-50"
+                                          className="h-16 w-16 mx-auto flex items-center justify-center rounded-full glass-key text-xl font-medium text-foreground transition-all disabled:opacity-50"
                                     >
                                           {key}
                                     </motion.button>

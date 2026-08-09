@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { playPartnerEmojiPopSound, playLocalEmojiPopSound } from '@/lib/notifications';
+import { useFxQuality } from '@/hooks/useFxQuality';
 
 export type DepthLevel = 'far' | 'mid' | 'near';
 
@@ -42,6 +43,9 @@ interface PartnerPopEffect {
 const EMOJIS = ['❤️', '💖', '💕', '😘', '💋', '💝', '🌸', '🌹', '✨', '💌'];
 
 export function FloatingHearts() {
+  // On low-quality devices skip the continuous ambient emoji rain entirely
+  // (the event-driven partner-pop layers still work for real interactions).
+  const quality = useFxQuality();
   const [elements, setElements] = useState<FloatingElement[]>([]);
   const [popEffects, setPopEffects] = useState<PopEffect[]>([]);
   const [partnerPopEffects, setPartnerPopEffects] = useState<PartnerPopEffect[]>([]);
@@ -90,6 +94,7 @@ export function FloatingHearts() {
   }, []);
 
   useEffect(() => {
+    if (quality === 'low') return;
     // Periodically spawn floating emojis with true 3D depth perception & z-index layering
     const spawnElement = () => {
       const id = Date.now() + Math.random();
@@ -167,7 +172,7 @@ export function FloatingHearts() {
 
     const interval = setInterval(spawnElement, 1800);
     return () => clearInterval(interval);
-  }, []);
+  }, [quality]);
 
   const removeElement = (id: number) => {
     setElements((prev) => prev.filter((el) => el.id !== id));
