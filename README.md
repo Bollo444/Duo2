@@ -6,7 +6,7 @@
 
 > A private, dedicated digital space for couples to stay connected 💑
 
-**Last updated:** 2026-08-09 · **Branch:** `main` · **Runtime:** Node 20+ (dev-tested on v24)
+**Last updated:** 2026-08-09 · **Branch:** `main` · **Runtime:** Node 22.19+ (tested on v24 and v26)
 
 > Animated preview captured from the current running app. Regenerate it with `node scripts/screenshot-hero.mjs` after UI changes. The script requires `ffmpeg` on your `PATH` (or an `FFMPEG_PATH` environment variable).
 
@@ -46,7 +46,7 @@ DuoConnect is a private, dedicated digital space for couples. It allows partners
 
 ### Prerequisites
 
-- Node.js 20+ (npm included)
+- Node.js 22.19+ (npm included)
 - A Supabase account (free tier works)
 - Git
 
@@ -112,7 +112,7 @@ npm run docker:down  # stop services
 npm run docker:logs  # tail logs
 ```
 
-The containerized server is built from `Dockerfile.server` (Node 20-alpine, `tsc` build, health-checked on `/health`).
+The containerized server is built from `Dockerfile.server` (Node 24-alpine, esbuild bundle, health-checked on `/health`).
 
 ---
 
@@ -332,7 +332,7 @@ Duo2/
 ├── public/                      # Static assets (hero image, PWA icons, manifest)
 ├── .env.example                 # Environment variable template
 ├── docker-compose.yml           # Postgres + Redis + server dev environment
-├── Dockerfile.server            # Backend server Docker image (Node 20)
+├── Dockerfile.server            # Backend server Docker image (Node 24)
 ├── vite.config.ts               # Vite config (port 8080 standalone, vendor chunk splitting)
 ├── tailwind.config.ts           # Tailwind CSS + shadcn themes
 ├── components.json              # shadcn/ui component registry
