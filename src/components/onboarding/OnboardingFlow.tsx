@@ -31,11 +31,12 @@ import {
   ChevronLeft, 
   Loader2, 
   Link2,
-  Crown,
   LogOut,
   Volume2
 } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
+import { PairRequests } from '@/components/pairing/PairRequests';
+import { searchPartner, sendPairRequest } from '@/lib/serverApi';
 import { toast } from 'sonner';
 
 const steps = [
@@ -168,7 +169,16 @@ export function OnboardingFlow() {
     if (profile?.is_paired && currentStep !== 4) {
       setCurrentStep(4);
     }
-  }, [profile?.is_paired]);
+  }, [profile?.is_paired, currentStep]);
+
+  // While on the pairing step, refresh so an accepted request advances us.
+  useEffect(() => {
+    if (currentStep !== 3 || profile?.is_paired) return;
+    const timer = setInterval(() => {
+      void refreshProfile();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [currentStep, profile?.is_paired, refreshProfile]);
 
   useEffect(() => {
     if (profile) {
@@ -193,254 +203,45 @@ export function OnboardingFlow() {
   };
 
   const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
+    if (searchQuery.trim().length < 3) return;
     setSearching(true);
     setSearchResults([]);
     try {
-      const { data, error } = await supabase.rpc('search_partner', { search_query: searchQuery });
+      const { results, error } = await searchPartner(searchQuery);
       if (error) {
-        console.error(error);
         toast.error('Search failed');
-      } else if (data) {
-        setSearchResults(data);
-        if (data.length === 0) {
+      } else {
+        setSearchResults(results);
+        if (results.length === 0) {
           toast.info('No unpaired users found');
         }
       }
-    } catch (err) {
-      console.error(err);
-      toast.error('Search failed');
     } finally {
       setSearching(false);
     }
   };
 
-  const handlePair = async (codeToUse?: string) => {
-    const code = codeToUse || partnerCode;
-    if (!code.trim() || !profile) return;
+  /**
+   * Pairing is two-sided: we send a request by code or user id and the other
+   * person accepts it. Nothing is written to profiles or couples here — the
+   * server creates the couple when the request is accepted.
+   */
+  const requestPair = async (target: { code?: string; userId?: string } = {}) => {
+    const code = target.code ?? partnerCode;
+    if (!target.userId && !code.trim()) return;
 
     setLoading(true);
     try {
-      const { data: partnerProfile, error: findError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('couple_code', code.toUpperCase())
-        .single();
-
-      if (findError || !partnerProfile) {
-        toast.error('Invalid couple code. Please check and try again.');
-        setLoading(false);
+      const result = await sendPairRequest(
+        target.userId ? { userId: target.userId } : { code: code.trim().toUpperCase() },
+      );
+      if (!result.ok) {
+        toast.error(result.error || 'Could not send the pairing request');
         return;
       }
-
-      if (partnerProfile.user_id === profile.user_id) {
-        toast.error("You can't pair with yourself!");
-        setLoading(false);
-        return;
-      }
-
-      if (partnerProfile.is_paired) {
-        // Check if they are already paired with us (using reliable separated queries)
-        const { data: couples1 } = await supabase
-          .from('couples')
-          .select('*')
-          .eq('user1_id', profile.user_id)
-          .eq('user2_id', partnerProfile.user_id);
-          
-        const { data: couples2 } = await supabase
-          .from('couples')
-          .select('*')
-          .eq('user2_id', profile.user_id)
-          .eq('user1_id', partnerProfile.user_id);
-          
-        const existingCouple = (couples1 && couples1.length > 0) ? couples1[0] : (couples2 && couples2.length > 0) ? couples2[0] : null;
-          
-        if (existingCouple) {
-          // We are already paired with them! Update our profile to match.
-          await supabase.from('profiles').update({ 
-            is_paired: true,
-            onboarding_completed: true,
-            display_name: displayName,
-            avatar_url: avatarUrl
-          }).eq('user_id', profile.user_id);
-          
-          // Save selected theme to local storage
-          const themeConfig = THEME_PRESETS.find(t => t.id === selectedTheme) || THEME_PRESETS[0];
-          await updateTheme({
-            themeMode: selectedTheme === 'cosmic' ? 'dark' : 'light',
-            chatBubbleUser: themeConfig.chatUser,
-            chatBubblePartner: '#10B981',
-            backgroundColor: themeConfig.bg,
-            primaryColor: themeConfig.primary,
-            secondaryColor: themeConfig.secondary,
-            fontChoice: themeConfig.font as any,
-          });
-
-          await refreshProfile();
-          toast.success('Successfully paired! 💕');
-          setCurrentStep(4);
-          setLoading(false);
-          return;
-        } else {
-          toast.error('This user is already paired with someone else.');
-          setLoading(false);
-          return;
-        }
-      }
-
-      // 1. Create the couple
-      const themeConfig = THEME_PRESETS.find(t => t.id === selectedTheme) || THEME_PRESETS[0];
-
-      const { error: coupleError } = await supabase.from('couples').insert([{
-        user1_id: profile.user_id,
-        user2_id: partnerProfile.user_id,
-        anniversary_date: anniversaryDate || null,
-        next_visit_date: nextVisitDate || null,
-        couple_icon: 'heart',
-        primary_color: themeConfig.primary,
-        secondary_color: themeConfig.secondary,
-        background_color: themeConfig.bg,
-        font_choice: themeConfig.font,
-        theme_mode: selectedTheme === 'cosmic' ? 'dark' : 'light',
-        chat_bubble_user: themeConfig.chatUser,
-        chat_bubble_partner: '#10B981',
-        is_premium: true,
-      }]);
-
-      if (coupleError) throw coupleError;
-
-      // 2. Update profiles to paired and save displayName/avatar
-      await Promise.all([
-        supabase.from('profiles').update({ 
-          is_paired: true,
-          onboarding_completed: true,
-          display_name: displayName,
-          avatar_url: avatarUrl
-        }).eq('user_id', profile.user_id),
-        supabase.from('profiles').update({ is_paired: true }).eq('user_id', partnerProfile.user_id),
-      ]);
-
-      // Save selected theme to local storage
-      await updateTheme({
-        themeMode: selectedTheme === 'cosmic' ? 'dark' : 'light',
-        chatBubbleUser: themeConfig.chatUser,
-        chatBubblePartner: '#10B981',
-        backgroundColor: themeConfig.bg,
-        primaryColor: themeConfig.primary,
-        secondaryColor: themeConfig.secondary,
-        fontChoice: themeConfig.font as any,
-      });
-
-      toast.success('Successfully paired! 💕');
+      toast.success('Request sent — your partner needs to accept it 💕');
+      setPartnerCode('');
       await refreshProfile();
-      setCurrentStep(4); // Advance to Success page
-    } catch (err) {
-      console.error(err);
-      toast.error('Something went wrong during pairing');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleConnectDemoPartner = async () => {
-    setLoading(true);
-    try {
-      const demoPartnerId = 'demo-partner-' + Math.floor(1000 + Math.random() * 9000);
-      const demoCode = 'DEMO99';
-      
-      // Create demo partner profile
-      const { error: insertProfileError } = await supabase.from('profiles').insert([{
-        user_id: demoPartnerId,
-        username: 'taylor_demo',
-        email: 'taylor@demo.com',
-        display_name: 'Taylor 💖',
-        avatar_url: '🦊',
-        mood: 'happy',
-        couple_code: demoCode,
-        is_paired: true,
-        onboarding_completed: true,
-      }]);
-      
-      if (insertProfileError) throw insertProfileError;
-      
-      // Create couple
-      const themeConfig = THEME_PRESETS.find(t => t.id === selectedTheme) || THEME_PRESETS[0];
-
-      const { data: newCouple, error: coupleError } = await supabase.from('couples').insert([{
-        user1_id: profile.user_id,
-        user2_id: demoPartnerId,
-        anniversary_date: anniversaryDate || new Date().toISOString().split('T')[0],
-        next_visit_date: nextVisitDate || new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().split('T')[0],
-        couple_icon: 'heart',
-        primary_color: themeConfig.primary,
-        secondary_color: themeConfig.secondary,
-        background_color: themeConfig.bg,
-        font_choice: themeConfig.font,
-        theme_mode: selectedTheme === 'cosmic' ? 'dark' : 'light',
-        chat_bubble_user: themeConfig.chatUser,
-        chat_bubble_partner: '#10B981',
-        is_premium: true,
-      }]).select().single();
-      
-      if (coupleError || !newCouple) throw coupleError || new Error("Couple creation failed");
-      
-      // Seed nice initial messages for exploration
-      const { error: msgErr } = await supabase.from('messages').insert([
-        {
-          couple_id: newCouple.id,
-          sender_id: demoPartnerId,
-          content: `Hey! Welcome to our private space! I setup DuoConnect for us. ❤️`,
-          is_starred: true,
-          created_at: new Date(Date.now() - 3600 * 1000 * 2).toISOString(),
-        },
-        {
-          couple_id: newCouple.id,
-          sender_id: profile.user_id,
-          content: `Wow this looks amazing! I love the theme we chose.`,
-          is_starred: true,
-          created_at: new Date(Date.now() - 3600 * 1000 * 1.8).toISOString(),
-        },
-        {
-          couple_id: newCouple.id,
-          sender_id: demoPartnerId,
-          content: `Me too! Let's answer the daily question or play a game together. 🥰`,
-          is_starred: false,
-          created_at: new Date(Date.now() - 600 * 1000).toISOString(),
-        }
-      ]);
-      
-      if (msgErr) throw msgErr;
-      
-      // Update our profile
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .update({
-          is_paired: true,
-          onboarding_completed: true,
-          display_name: displayName || profile.username,
-          avatar_url: avatarUrl,
-        })
-        .eq('user_id', profile.user_id);
-        
-      if (profileError) throw profileError;
-
-      // Save selected theme to local storage
-      await updateTheme({
-        themeMode: selectedTheme === 'cosmic' ? 'dark' : 'light',
-        chatBubbleUser: themeConfig.chatUser,
-        chatBubblePartner: '#10B981',
-        backgroundColor: themeConfig.bg,
-        primaryColor: themeConfig.primary,
-        secondaryColor: themeConfig.secondary,
-        fontChoice: themeConfig.font as any,
-      });
-      
-      toast.success('Connected with demo partner Taylor! 💕');
-      await refreshProfile();
-      setCurrentStep(4); // Advance to success
-    } catch (err) {
-      console.error(err);
-      toast.error('Failed to set up demo partner');
     } finally {
       setLoading(false);
     }
@@ -495,7 +296,6 @@ export function OnboardingFlow() {
             display_name: displayName || profile.username,
             avatar_url: avatarUrl,
             onboarding_completed: true,
-            is_paired: true
           })
           .eq('user_id', profile.user_id);
           
@@ -803,22 +603,32 @@ export function OnboardingFlow() {
                       <div className="flex gap-2.5">
                         <Input
                           id="partnerCode"
-                          placeholder="Enter 6-digit code"
+                          placeholder="Enter invitation code"
                           value={partnerCode}
-                          onChange={(e) => setPartnerCode(e.target.value.toUpperCase())}
-                          maxLength={6}
+                          onChange={(e) => setPartnerCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                          maxLength={12}
                           className="text-center text-lg font-mono tracking-widest bg-background/50 h-12"
                         />
                         <Button
-                          onClick={() => handlePair()}
-                          disabled={loading || partnerCode.length !== 6}
+                          onClick={() => requestPair()}
+                          disabled={loading || partnerCode.trim().length < 6}
                           className="gradient-romantic text-primary-foreground h-12 px-6 shadow-romantic"
                         >
                           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4 mr-1.5" />}
                           Pair
                         </Button>
                       </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Codes are 8 characters. Your partner has to accept the request before you are paired.
+                      </p>
                     </div>
+
+                    <PairRequests
+                      onAccepted={async () => {
+                        await refreshProfile();
+                        setCurrentStep(4);
+                      }}
+                    />
                   </TabsContent>
 
                   <TabsContent value="search" className="space-y-4">
@@ -849,7 +659,7 @@ export function OnboardingFlow() {
                               <p className="text-[10px] text-muted-foreground truncate">@{user.username}</p>
                             </div>
                           </div>
-                          <Button size="sm" className="h-8 text-xs px-3" onClick={() => handlePair(user.couple_code)} disabled={loading}>
+                          <Button size="sm" className="h-8 text-xs px-3" onClick={() => requestPair({ userId: user.user_id })} disabled={loading}>
                             {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <UserPlus className="h-3.5 w-3.5 mr-1" />}
                             Connect
                           </Button>
@@ -862,21 +672,6 @@ export function OnboardingFlow() {
                   </TabsContent>
                 </Tabs>
 
-                <div className="relative flex py-1 items-center">
-                  <div className="flex-grow border-t border-border/40"></div>
-                  <span className="flex-shrink mx-4 text-xs text-muted-foreground">OR SEAMLESS PLAYGROUND</span>
-                  <div className="flex-grow border-t border-border/40"></div>
-                </div>
-
-                <Button
-                  onClick={handleConnectDemoPartner}
-                  disabled={loading}
-                  variant="outline"
-                  className="w-full h-12 border-primary/20 text-primary hover:bg-primary/5 hover:border-primary/40 flex items-center justify-center gap-2 font-semibold"
-                >
-                  <Crown className="h-4 w-4 text-amber-500 fill-amber-500" />
-                  Testing Solo? Instant Pair with Demo Partner
-                </Button>
               </div>
             )}
 
