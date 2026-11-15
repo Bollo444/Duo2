@@ -31,7 +31,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      # The ubuntu runner image ships the Android SDK; only the pieces the
+      # project targets are installed explicitly (the old `tools` package the
+      # setup-android action requests no longer exists).
+      - name: Ensure Android SDK packages
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
 
       - run: npm ci
       - run: npm run build
