@@ -390,6 +390,28 @@ Deployable to Railway, Render, Fly.io, a VPS, or any Node-capable container host
    - Trusted origins for CORS: your frontend origin
 7. ✅ Enable SSL/HTTPS everywhere (mandatory for security)
 
+### Android App
+
+The `android/` project is a Capacitor shell that loads the deployed origin
+(`https://duo2.decouvertquatrieme.online`), so the httpOnly session cookie stays
+first-party and every feature works exactly as in the browser.
+
+```bash
+npm run android:sync   # build the web app and copy it into android/
+npm run android:apk    # needs a JDK 21 + Android SDK locally
+```
+
+A debug APK is built by CI on every push that touches the app and published to
+the rolling **`android-latest`** release:
+`https://github.com/Bollo444/Duo2/releases/tag/android-latest`.
+
+On the phone: open that link, download `app-debug.apk`, allow "install unknown
+apps" for the browser, and install. The app updates itself with every deploy
+(it loads the live site); reinstall only when the native shell changes.
+
+Replace `PRODUCTION_URL` in `capacitor.config.ts` if you host the app elsewhere,
+and set a release keystore before shipping to Play (the CI APK is debug-signed).
+
 ### Migrating an Existing Deployment
 
 Versions before the auth rewrite had no real accounts: the browser kept the
