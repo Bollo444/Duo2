@@ -1,0 +1,14 @@
+node_modules
+dist
+build
+data
+coverage
+.git
+.github
+.env
+.env.*
+*.log
+backend-rust/target
+backend-rust
+**/*.test.ts
+**/*.spec.ts

@@ -11,20 +11,32 @@ import { resolveReactions } from '../data/gifCategories';
 import { gifCache } from './gifCache';
 import path from 'path';
 import fs from 'fs';
+import { AuthService, AuthContext, createAuthRouter, requireAuth, requireSameOrigin, sessionMiddleware, parseCookies, SESSION_COOKIE } from './auth';
+import { ALLOWED_TABLES, createDataRouter } from './dataApi';
+import { PeopleService, createPeopleRouter } from './people';
+import { store } from './store';
 
-const distPath = path.resolve(process.cwd(), 'dist');
+const distPath = process.env.DIST_DIR
+  ? path.resolve(process.env.DIST_DIR)
+  : path.resolve(process.cwd(), 'dist');
 
 export class App {
   public app: Application;
   public httpServer: ReturnType<typeof createServer>;
   public io: SocketIOServer;
+  public auth: AuthService;
+  public people: PeopleService;
 
   constructor() {
     this.app = express();
     this.httpServer = createServer(this.app);
+    this.auth = new AuthService(store);
+    this.people = new PeopleService(this.auth, store);
   }
 
   public async init(): Promise<void> {
+    await store.init();
+    this.app.locals.authService = this.auth;
     this.initializeMiddleware();
     this.initializeRoutes();
     await this.initializeStaticFiles();
@@ -83,9 +95,30 @@ export class App {
     // Request tracing with X-Request-ID
     this.app.use(requestTracingMiddleware());
 
-    // Body parsing
-    this.app.use(express.json({ limit: '10mb' }));
-    this.app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+    // Body parsing. The data API accepts local-first snapshots, which can carry
+    // image data URLs; every other API stays small.
+    const smallJson = express.json({ limit: '1mb' });
+    const snapshotJson = express.json({ limit: '12mb' });
+    const smallForm = express.urlencoded({ extended: true, limit: '1mb' });
+    this.app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.path.startsWith('/api/db/')) {
+        snapshotJson(req, res, next);
+        return;
+      }
+      smallForm(req, res, () => smallJson(req, res, next));
+    });
+
+    // Authenticated APIs are private and must never be cached by intermediaries.
+    this.app.use('/api', (_req, res, next) => {
+      res.setHeader('Cache-Control', 'no-store');
+      next();
+    });
+
+    // Session cookie -> req.auth for every request (cheap when absent).
+    this.app.use(sessionMiddleware(this.auth));
+
+    // CSRF defence in depth for state-changing API calls.
+    this.app.use('/api', requireSameOrigin);
   }
 
   private async initializeStaticFiles(): Promise<void> {
@@ -93,8 +126,33 @@ export class App {
 
     if (isProduction) {
       logger.info('Serving static files from dist in production');
-      // Serve Vite-built frontend
+      // Never serve build artifacts, source maps, or dotfiles. The server bundle
+      // is emitted to build/ (see package.json) and is not inside dist; this
+      // blocklist is a second line of defence.
+      this.app.use((req: Request, res: Response, next: NextFunction) => {
+        const lowered = decodeURIComponent(req.path).toLowerCase();
+        if (
+          lowered.endsWith('.map') ||
+          lowered.endsWith('.cjs') ||
+          lowered.endsWith('.mjs') ||
+          lowered.endsWith('.ts') ||
+          lowered.endsWith('.tsx') ||
+          lowered.endsWith('.sql') ||
+          lowered.endsWith('.log') ||
+          lowered.endsWith('.env') ||
+          lowered.includes('/.') ||
+          lowered.includes('server.cjs')
+        ) {
+          res.status(404).send('Not found');
+          return;
+        }
+        next();
+      });
+
+      // Serve the Vite-built frontend only.
       this.app.use(express.static(distPath, {
+        index: false,
+        dotfiles: 'deny',
         maxAge: '1d',
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('.js') || filePath.endsWith('.css')) {
@@ -105,7 +163,12 @@ export class App {
 
       // SPA fallback - serve index.html for non-API routes
       this.app.get('*all', (req: Request, res: Response) => {
-        res.sendFile(path.join(distPath, 'index.html'));
+        const indexFile = path.join(distPath, 'index.html');
+        if (!fs.existsSync(indexFile)) {
+          res.status(404).send('Frontend build not found');
+          return;
+        }
+        res.sendFile(indexFile);
       });
     } else {
       logger.info('Initializing Vite middleware for development...');
@@ -119,10 +182,14 @@ export class App {
   }
 
   private initializeRoutes(): void {
-    // Rate limiting: protect external-API and DB-write endpoints from abuse.
-    // Auth is handled client-side by Supabase, so these are the server attack surface.
-    this.app.use('/api/ai', rateLimit({ windowMs: 60_000, max: 30 }));
-    this.app.use('/api/gifs', rateLimit({ windowMs: 60_000, max: 60 }));
+    // Authentication and per-couple data APIs.
+    this.app.use('/api/auth', createAuthRouter(this.auth));
+    this.app.use('/api/db', requireAuth, createDataRouter(this.auth, store));
+    this.app.use('/api', createPeopleRouter(this.auth, this.people));
+
+    // Expensive/external endpoints require a session and are rate limited per user.
+    this.app.use('/api/ai', requireAuth, rateLimit({ windowMs: 60_000, max: 30 }));
+    this.app.use('/api/gifs', requireAuth, rateLimit({ windowMs: 60_000, max: 60 }));
 
     // Health check endpoint
     this.app.get('/health', (req: Request, res: Response) => {
@@ -141,45 +208,6 @@ export class App {
         version: '1.0.0',
         requestId: req.requestId,
       });
-    });
-
-    // Simple backend file-based JSON DB storage to share state between partners!
-    this.app.get('/api/db/:table', (req: Request, res: Response) => {
-      const table = req.params.table;
-      const dbPath = path.join(process.cwd(), 'src/server/db_storage');
-      if (!fs.existsSync(dbPath)) {
-        fs.mkdirSync(dbPath, { recursive: true });
-      }
-      const filePath = path.join(dbPath, `${table}.json`);
-      if (fs.existsSync(filePath)) {
-        try {
-          const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-          res.json({ data, error: null });
-          return;
-        } catch (e) {
-          req.logger.error(`Error reading ${table} db file:`, e);
-        }
-      }
-      
-      // Let the client know the table doesn't exist yet so it can seed it
-      res.json({ not_found: true, data: [] });
-    });
-
-    this.app.post('/api/db/:table', rateLimit({ windowMs: 60_000, max: 120 }), (req: Request, res: Response) => {
-      const table = req.params.table;
-      const { data } = req.body;
-      const dbPath = path.join(process.cwd(), 'src/server/db_storage');
-      if (!fs.existsSync(dbPath)) {
-        fs.mkdirSync(dbPath, { recursive: true });
-      }
-      const filePath = path.join(dbPath, `${table}.json`);
-      try {
-        fs.writeFileSync(filePath, JSON.stringify(data || [], null, 2), 'utf-8');
-        res.json({ success: true });
-      } catch (e) {
-        req.logger.error(`Error writing ${table} db file:`, e);
-        res.status(500).json({ error: 'Failed to write to database' });
-      }
     });
 
     // Live GIF Search Endpoint across live GIF servers and APIs
@@ -212,7 +240,7 @@ export class App {
             }
 
             if (klipyRes.ok) {
-              const klipyData = await klipyRes.json();
+              const klipyData: any = await klipyRes.json();
               const items = klipyData?.results || klipyData?.data || klipyData?.gifs || [];
               if (Array.isArray(items) && items.length > 0) {
                 const results = items.map((item: any) => ({
@@ -241,7 +269,7 @@ export class App {
               `https://api.giphy.com/v1/gifs/search?api_key=${process.env.GIPHY_API_KEY}&q=${encodeURIComponent(query || 'love')}&limit=${limit}&rating=g`
             );
             if (giphyRes.ok) {
-              const giphyData = await giphyRes.json();
+              const giphyData: any = await giphyRes.json();
               if (giphyData?.data && Array.isArray(giphyData.data) && giphyData.data.length > 0) {
                 const results = giphyData.data.map((item: any) => ({
                   id: `giphy-${item.id}`,
@@ -267,7 +295,7 @@ export class App {
               `https://tenor.googleapis.com/v2/search?q=${encodeURIComponent(query || 'love')}&key=${process.env.TENOR_API_KEY}&limit=${limit}&media_filter=gif`
             );
             if (tenorRes.ok) {
-              const tenorData = await tenorRes.json();
+              const tenorData: any = await tenorRes.json();
               if (tenorData?.results && Array.isArray(tenorData.results) && tenorData.results.length > 0) {
                 const results = tenorData.results.map((item: any) => ({
                   id: `tenor-${item.id}`,
@@ -297,7 +325,7 @@ export class App {
           try {
             const response = await fetch(`https://api.otakugifs.xyz/gif?reaction=${encodeURIComponent(reaction)}`);
             if (response.ok) {
-              const data = await response.json();
+              const data: any = await response.json();
               if (data?.url) {
                 return {
                   id: `live-${reaction}-${Date.now()}-${Math.random()}`,
@@ -378,9 +406,10 @@ export class App {
     // AI Memory Story generator route
     this.app.post('/api/ai/memory-story', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const { coupleId } = req.body;
+        // Never trust a client-supplied couple id: the session decides.
+        const coupleId = req.auth?.couple?.id;
         if (!coupleId) {
-          res.status(400).json({ error: 'coupleId is required' });
+          res.status(403).json({ error: 'You must be paired to use this feature' });
           return;
         }
 
@@ -483,13 +512,14 @@ export class App {
     // AI Generate Image Route
     this.app.post('/api/ai/generate-image', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const { prompt, coupleId, options } = req.body;
-        if (!prompt) {
-          res.status(400).json({ error: 'prompt is required' });
+        const { prompt, options } = req.body;
+        if (typeof prompt !== 'string' || prompt.trim().length === 0 || prompt.length > 4000) {
+          res.status(400).json({ error: 'prompt is required (max 4000 characters)' });
           return;
         }
+        const coupleId = req.auth?.couple?.id;
         if (!coupleId) {
-          res.status(400).json({ error: 'coupleId is required' });
+          res.status(403).json({ error: 'You must be paired to use this feature' });
           return;
         }
 
@@ -565,13 +595,14 @@ export class App {
     // AI Video Download & Upload Route
     this.app.post('/api/ai/video-download', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const { operationName, coupleId } = req.body;
-        if (!operationName) {
-          res.status(400).json({ error: 'operationName is required' });
+        const { operationName } = req.body;
+        if (typeof operationName !== 'string' || !/^[A-Za-z0-9/_.:-]{3,300}$/.test(operationName)) {
+          res.status(400).json({ error: 'operationName is invalid' });
           return;
         }
+        const coupleId = req.auth?.couple?.id;
         if (!coupleId) {
-          res.status(400).json({ error: 'coupleId is required' });
+          res.status(403).json({ error: 'You must be paired to use this feature' });
           return;
         }
 
@@ -583,8 +614,26 @@ export class App {
           return;
         }
 
-        const response = await fetch(videoUri, {
+        // Only fetch the provider-generated file URI: never an arbitrary URL.
+        let providerUrl: URL;
+        try {
+          providerUrl = new URL(videoUri);
+        } catch {
+          throw new HttpError(502, 'Invalid video URI returned by provider');
+        }
+        const providerHost = providerUrl.hostname.toLowerCase();
+        const providerAllowed =
+          providerUrl.protocol === 'https:' &&
+          (providerHost === 'generativelanguage.googleapis.com' ||
+            providerHost.endsWith('.googleapis.com') ||
+            providerHost.endsWith('.googleusercontent.com'));
+        if (!providerAllowed) {
+          throw new HttpError(502, 'Refusing to fetch video from an unexpected host');
+        }
+
+        const response: any = await fetch(providerUrl, {
           headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY || '' },
+          redirect: 'error',
         });
 
         if (!response.ok) {
@@ -659,6 +708,11 @@ export class App {
       }
     });
 
+    // Unknown API routes are not SPA routes.
+    this.app.use('/api', (_req: Request, res: Response) => {
+      res.status(404).json({ error: 'Not found' });
+    });
+
     // AI Trivia Evaluate Route
     this.app.post('/api/ai/trivia-evaluate', async (req: Request, res: Response, next: NextFunction) => {
       try {
@@ -686,6 +740,8 @@ export class App {
       'https://duo2.decouvertquatrieme.online',
       'http://localhost:3000',
       'http://127.0.0.1:3000',
+      'http://localhost:3200',
+      'http://127.0.0.1:3200',
       'http://localhost:5173',
       'http://127.0.0.1:5173',
     ]);
@@ -693,7 +749,6 @@ export class App {
     this.io = new SocketIOServer(this.httpServer, {
       cors: {
         origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-          // Allow same-origin (no Origin header, e.g. curl / native clients) and known dev origins
           if (!origin || allowedOrigins.has(origin)) {
             callback(null, true);
           } else {
@@ -703,39 +758,134 @@ export class App {
         methods: ['GET', 'POST'],
         credentials: true,
       },
-      // WebSocket-only: eliminates polling fallback attack surface
       transports: ['websocket'],
       pingTimeout: 20000,
       pingInterval: 25000,
     });
 
+    // Sockets authenticate with the same httpOnly session cookie as the API.
+    this.io.use(async (socket, next) => {
+      try {
+        const cookies = parseCookies(socket.handshake.headers.cookie);
+        const ctx = await this.auth.resolveSession(cookies[SESSION_COOKIE]);
+        if (!ctx) {
+          next(new Error('Unauthorized'));
+          return;
+        }
+        socket.data.auth = ctx;
+        next();
+      } catch (err) {
+        logger.warn(`Socket authentication failed: ${(err as Error).message}`);
+        next(new Error('Unauthorized'));
+      }
+    });
+
     this.io.on('connection', (socket) => {
+      const ctx = socket.data.auth as AuthContext;
+      // Room membership is derived from the session; clients cannot choose it.
+      const room = ctx.couple ? `couple:${ctx.couple.id}` : `user:${ctx.user.id}`;
+      void socket.join(room);
+
       logger.info(`Socket connected: ${socket.id}`, {
-        metadata: {
-          socketId: socket.id,
-          ip: socket.handshake.address,
-        },
+        metadata: { socketId: socket.id, room, userId: ctx.user.id },
       });
 
-      // Join room for real-time updates
-      socket.on('join-room', (roomId: string) => {
-        socket.join(roomId);
-        logger.info(`Socket ${socket.id} joined room: ${roomId}`);
-        socket.to(roomId).emit('user-joined', { socketId: socket.id, roomId });
+      const budget = new Map<string, { count: number; resetAt: number }>();
+      const allow = (event: string, max: number, windowMs = 60_000): boolean => {
+        const now = Date.now();
+        const entry = budget.get(event);
+        if (!entry || entry.resetAt <= now) {
+          budget.set(event, { count: 1, resetAt: now + windowMs });
+          return true;
+        }
+        entry.count += 1;
+        return entry.count <= max;
+      };
+
+      const isString = (value: unknown, max = 256): value is string =>
+        typeof value === 'string' && value.length > 0 && value.length <= max;
+
+      // Kept for client compatibility: clients may ask to join, the server
+      // simply re-joins the session's own room.
+      socket.on('join-room', () => {
+        void socket.join(room);
       });
 
-      // Leave room
-      socket.on('leave-room', (roomId: string) => {
-        socket.leave(roomId);
-        logger.info(`Socket ${socket.id} left room: ${roomId}`);
-        socket.to(roomId).emit('user-left', { socketId: socket.id, roomId });
+      socket.on('leave-room', () => {
+        // Leaving would silently detach a client from its own couple; ignore.
       });
 
-      // Handle AI Memory Summary requested from chat
-      socket.on('ai-memory-summary', async (coupleId: string) => {
+      socket.on('db-update', (payload: { table?: unknown; type?: unknown; data?: unknown }) => {
+        if (!allow('db-update', 120)) return;
+        if (!payload || !isString(payload.table) || !ALLOWED_TABLES.includes(payload.table)) return;
+        if (payload.type !== 'INSERT' && payload.type !== 'UPDATE' && payload.type !== 'DELETE') return;
+        if (!Array.isArray(payload.data) || payload.data.length > 200) return;
+        socket.to(room).emit('db-update', { table: payload.table, type: payload.type, data: payload.data });
+      });
+
+      socket.on('broadcast', (payload: { channelName?: unknown; event?: unknown; payload?: unknown }) => {
+        if (!allow('broadcast', 60)) return;
+        if (!payload || !isString(payload.channelName, 64) || !/^[A-Za-z0-9:_-]+$/.test(payload.channelName)) return;
+        if (!isString(payload.event, 64)) return;
+        socket.to(room).emit('broadcast', {
+          channelName: payload.channelName,
+          event: payload.event,
+          payload: payload.payload,
+        });
+      });
+
+      // Real-time emoji pop synchronization (identity comes from the session).
+      socket.on('emoji-pop', (data: Record<string, unknown>) => {
+        if (!allow('emoji-pop', 120) || !data) return;
+        socket.to(room).emit('emoji-pop', {
+          ...data,
+          userId: ctx.user.id,
+          coupleId: ctx.couple?.id ?? null,
+        });
+      });
+
+      socket.on('emoji-pop-reset', () => {
+        if (!allow('emoji-pop-reset', 30)) return;
+        socket.to(room).emit('emoji-pop-reset', { coupleId: ctx.couple?.id ?? null });
+      });
+
+      // Push notifications: the caller can only notify their own partner, and
+      // the notification text is bounded. No client-supplied ids are trusted.
+      socket.on('notify:message', async (data: { preview?: unknown }) => {
+        if (!allow('notify', 10)) return;
+        const coupleId = ctx.couple?.id;
+        if (!coupleId) return;
+        const preview = typeof data?.preview === 'string' ? data.preview.slice(0, 120) : 'New message';
+        try {
+          const { notifyPartnerOfNewMessage } = await import('./notifications');
+          const senderName = ctx.profile?.display_name || ctx.profile?.username || 'Your partner';
+          await notifyPartnerOfNewMessage(coupleId, ctx.user.id, senderName, preview);
+        } catch (err) {
+          logger.error(`Failed to send push notification: ${(err as Error).message}`);
+        }
+      });
+
+      socket.on('notify:nudge', async () => {
+        if (!allow('notify', 10)) return;
+        const coupleId = ctx.couple?.id;
+        if (!coupleId) return;
+        try {
+          const { notifyPartnerOfNudge } = await import('./notifications');
+          await notifyPartnerOfNudge(coupleId, ctx.user.id);
+        } catch (err) {
+          logger.error(`Failed to send nudge push: ${(err as Error).message}`);
+        }
+      });
+
+      socket.on('ai-memory-summary', async () => {
+        if (!allow('ai-memory-summary', 5)) return;
+        const coupleId = ctx.couple?.id;
+        if (!coupleId) {
+          socket.emit('ai-error', { error: 'Pair with your partner first.' });
+          return;
+        }
         try {
           logger.info(`AI Memory Summary requested for couple: ${coupleId}`);
-          
           socket.emit('ai-thinking', { type: 'memory-summary' });
 
           let messages: any[] = [];
@@ -758,9 +908,7 @@ export class App {
                 .order('created_at', { ascending: false })
                 .limit(15);
 
-              if (!error && fetchedMessages) {
-                messages = fetchedMessages;
-              }
+              if (!error && fetchedMessages) messages = fetchedMessages;
 
               const { data: couple } = await supabaseServer
                 .from('couples')
@@ -782,9 +930,9 @@ export class App {
           if (messages.length === 0) {
             messages = [
               { content: 'Do you remember our first date at the coffee shop?', sender_id: 'user1', created_at: new Date().toISOString() },
-              { content: 'Yes, and how you spilled your tea because you were nervous! ❤️', sender_id: 'user2', created_at: new Date().toISOString() },
+              { content: 'Yes, and how you spilled your tea because you were nervous!', sender_id: 'user2', created_at: new Date().toISOString() },
               { content: 'Hey, that was a cute accident!', sender_id: 'user1', created_at: new Date().toISOString() },
-              { content: 'I love you more every single day.', sender_id: 'user2', created_at: new Date().toISOString() }
+              { content: 'I love you more every single day.', sender_id: 'user2', created_at: new Date().toISOString() },
             ];
           }
 
@@ -793,10 +941,7 @@ export class App {
 
           socket.emit('ai-complete', {
             type: 'memory-summary',
-            result: {
-              summary: result.story,
-              highlights: [result.title],
-            },
+            result: { summary: result.story, highlights: [result.title] },
           });
         } catch (err) {
           logger.error('Error in ai-memory-summary socket handler:', err);
@@ -804,40 +949,6 @@ export class App {
         }
       });
 
-      // Push notification: new message
-      socket.on('notify:message', async (data: { coupleId: string; senderId: string; senderName: string; preview: string }) => {
-        try {
-          const { notifyPartnerOfNewMessage } = await import('./notifications');
-          await notifyPartnerOfNewMessage(data.coupleId, data.senderId, data.senderName, data.preview);
-        } catch (err) {
-          logger.error(`Failed to send push notification: ${err instanceof Error ? err.message : err}`);
-        }
-      });
-
-      // Push notification: nudge
-      socket.on('notify:nudge', async (data: { coupleId: string; senderId: string }) => {
-        try {
-          const { notifyPartnerOfNudge } = await import('./notifications');
-          await notifyPartnerOfNudge(data.coupleId, data.senderId);
-        } catch (err) {
-          logger.error(`Failed to send nudge push: ${err instanceof Error ? err.message : err}`);
-        }
-      });
-
-      // Real-time emoji pop synchronization
-      socket.on('emoji-pop', (data: { coupleId: string; userId: string; userPops: number; emoji?: string; xRatio?: number; yRatio?: number; x?: number; y?: number }) => {
-        if (data && data.coupleId) {
-          socket.to(data.coupleId).emit('emoji-pop', data);
-        }
-      });
-
-      socket.on('emoji-pop-reset', (data: { coupleId: string }) => {
-        if (data && data.coupleId) {
-          socket.to(data.coupleId).emit('emoji-pop-reset', data);
-        }
-      });
-
-      // Handle disconnection
       socket.on('disconnect', () => {
         logger.info(`Socket disconnected: ${socket.id}`);
       });
@@ -847,6 +958,7 @@ export class App {
   private initializeErrorHandling(): void {
     // Error handler
     this.app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
+      const isHttpError = err instanceof HttpError;
       req.logger.error(`Unhandled error: ${err.message}`, {
         metadata: {
           stack: err.stack,
@@ -854,9 +966,9 @@ export class App {
         },
       });
 
-      res.status(err instanceof HttpError ? err.statusCode : 500).json({
-        error: err instanceof HttpError ? err.name : 'InternalServerError',
-        message: err.message,
+      res.status(isHttpError ? err.statusCode : 500).json({
+        error: isHttpError ? err.name : 'InternalServerError',
+        message: isHttpError ? err.message : 'Internal server error',
         requestId: req.requestId,
       });
     });

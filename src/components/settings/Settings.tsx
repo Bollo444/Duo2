@@ -2,6 +2,18 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { useSyncSetting } from '@/hooks/useSyncSetting';
 import { supabase } from '@/integrations/supabase/client';
+import {
+  adminAdoptProfile,
+  adminCreateUser,
+  adminDeleteUser,
+  adminOverview,
+  adminPair,
+  adminSetPassword,
+  adminUnpair,
+  searchPartner,
+  sendPairRequest,
+} from '@/lib/serverApi';
+import { PairRequests } from '@/components/pairing/PairRequests';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -75,16 +87,17 @@ interface SearchResult {
 interface AdminProfile {
   id: string;
   user_id: string;
-  username: string;
-  email: string;
+  username: string | null;
+  email: string | null;
   display_name: string | null;
-  avatar_url: string | null;
-  mood: string;
+  avatar_url?: string | null;
+  mood?: string | null;
   couple_code: string | null;
   is_paired: boolean;
-  onboarding_completed: boolean;
+  onboarding_completed?: boolean | null;
+  has_account?: boolean;
   created_at: string;
-  updated_at: string;
+  updated_at?: string;
 }
 
 interface AdminCouple {
@@ -103,7 +116,7 @@ interface AdminCouple {
 }
 
 export function Settings() {
-  const { profile, couple, refreshProfile } = useAuth();
+  const { profile, couple, refreshProfile, isAdmin } = useAuth();
   const { syncEnabled, toggleSync } = useSyncSetting();
   const [loading, setLoading] = useState(false);
   const [privacyKey, setPrivacyKeyInput] = useState('');
@@ -149,7 +162,7 @@ export function Settings() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // Admin Panel states for creator (ariel.m@decouvertquatrieme.online)
+  // Admin panel state (server-verified admin role)
   const [allProfiles, setAllProfiles] = useState<AdminProfile[]>([]);
   const [allCouples, setAllCouples] = useState<AdminCouple[]>([]);
   const [loadingAdmin, setLoadingAdmin] = useState(false);
@@ -178,90 +191,29 @@ export function Settings() {
     const cleanEmail = newEmail.trim().toLowerCase();
     const cleanUsername = newUsername.trim().toLowerCase();
     const cleanDisplayName = newDisplayName.trim() || cleanUsername;
-    const cleanPassword = newPassword.trim() || 'secret123';
+    const cleanPassword = newPassword.trim();
 
     if (!cleanEmail || !cleanUsername) {
       toast.error('Email and Username are required');
       return;
     }
-
-    // Check duplicate email
-    if (allProfiles.some(p => p.email?.toLowerCase() === cleanEmail)) {
-      toast.error(`A profile with email "${cleanEmail}" already exists!`);
-      return;
-    }
-
-    // Check duplicate username
-    if (allProfiles.some(p => p.username?.toLowerCase() === cleanUsername)) {
-      toast.error(`A profile with username "${cleanUsername}" already exists!`);
+    if (cleanPassword.length < 8) {
+      toast.error('Password must be at least 8 characters.');
       return;
     }
 
     setLoadingAdmin(true);
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
-
-      if (supabaseUrl && supabaseAnonKey) {
-        const { createClient } = await import('@supabase/supabase-js');
-        // Create a temporary client that doesn't persist the session,
-        // so the current admin user is not logged out during the process.
-        const tempSupabase = createClient(supabaseUrl, supabaseAnonKey, {
-          auth: { persistSession: false }
-        });
-
-        const { data: signUpData, error: signUpErr } = await tempSupabase.auth.signUp({
-          email: cleanEmail,
-          password: cleanPassword,
-          options: {
-            data: {
-              username: cleanUsername,
-              display_name: cleanDisplayName,
-            }
-          }
-        });
-
-        if (signUpErr) throw signUpErr;
-
-        if (signUpData.user) {
-          // Wait a small bit for DB triggers, then update the newly created profile
-          const { error: updateErr } = await supabase
-            .from('profiles')
-            .update({
-              display_name: cleanDisplayName,
-              onboarding_completed: true,
-            })
-            .eq('user_id', signUpData.user.id);
-
-          if (updateErr) {
-            console.error('Failed to update profile display name:', updateErr);
-          }
-        }
-      } else {
-        // Local database emulator fallback (offline-first mode)
-        const newUserId = 'user-' + crypto.randomUUID();
-        const newProfile = {
-          id: crypto.randomUUID(),
-          user_id: newUserId,
-          username: cleanUsername,
-          email: cleanEmail,
-          display_name: cleanDisplayName,
-          avatar_url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop',
-          mood: 'neutral',
-          couple_code: Math.floor(100000 + Math.random() * 900000).toString(),
-          is_paired: false,
-          onboarding_completed: true,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-
-        const { error: insertErr } = await supabase
-          .from('profiles')
-          .insert(newProfile);
-
-        if (insertErr) throw insertErr;
+      const result = await adminCreateUser({
+        email: cleanEmail,
+        username: cleanUsername,
+        displayName: cleanDisplayName,
+        password: cleanPassword,
+      });
+      if (!result.ok) {
+        toast.error(result.error || 'Failed to create user');
+        return;
       }
-
       toast.success(`Created profile for ${cleanDisplayName} (@${cleanUsername})! 💕`);
       setNewEmail('');
       setNewUsername('');
@@ -269,40 +221,32 @@ export function Settings() {
       setNewPassword('');
       setIsCreateUserOpen(false);
       await loadAdminData();
-    } catch (err: unknown) {
-      console.error('Failed to create user profile:', err);
-      const errMsg = err instanceof Error ? err.message : 'Failed to create user profile';
-      toast.error(errMsg);
     } finally {
       setLoadingAdmin(false);
     }
   };
 
   const loadAdminData = useCallback(async () => {
-    if (profile?.email !== 'ariel.m@decouvertquatrieme.online') return;
+    if (!isAdmin) return;
     setLoadingAdmin(true);
     try {
-      const profilesRes = await supabase.from('profiles').select('*');
-      const couplesRes = await supabase.from('couples').select('*');
-      if (profilesRes.data) {
-        setAllProfiles(profilesRes.data as AdminProfile[]);
+      const { data, error } = await adminOverview();
+      if (error || !data) {
+        toast.error(error || 'Failed to load registered users database');
+        return;
       }
-      if (couplesRes.data) {
-        setAllCouples(couplesRes.data as AdminCouple[]);
-      }
-    } catch (err) {
-      console.error('Failed to load admin data:', err);
-      toast.error('Failed to load registered users database');
+      setAllProfiles(data.profiles as unknown as AdminProfile[]);
+      setAllCouples(data.couples as unknown as AdminCouple[]);
     } finally {
       setLoadingAdmin(false);
     }
-  }, [profile?.email]);
+  }, [isAdmin]);
 
   useEffect(() => {
-    if (profile?.email === 'ariel.m@decouvertquatrieme.online') {
+    if (isAdmin) {
       loadAdminData();
     }
-  }, [profile?.email, loadAdminData]);
+  }, [isAdmin, loadAdminData]);
 
   const handleAdminPair = async () => {
     if (!adminPairUser1 || !adminPairUser2) {
@@ -316,68 +260,20 @@ export function Settings() {
 
     setLoadingAdmin(true);
     try {
-      const user1 = allProfiles.find(p => p.user_id === adminPairUser1);
-      const user2 = allProfiles.find(p => p.user_id === adminPairUser2);
-
-      if (!user1 || !user2) {
-        toast.error('Selected user not found');
-        setLoadingAdmin(false);
+      const result = await adminPair(adminPairUser1, adminPairUser2);
+      if (!result.ok) {
+        toast.error(result.error || 'Failed to pair users');
         return;
       }
-
-      // Check if either is already paired
-      const isUser1Paired = allCouples.some(c => c.user1_id === adminPairUser1 || c.user2_id === adminPairUser1);
-      const isUser2Paired = allCouples.some(c => c.user1_id === adminPairUser2 || c.user2_id === adminPairUser2);
-
-      if (isUser1Paired) {
-        toast.error(`${user1.display_name || user1.username} is already paired! Please unpair them first.`);
-        setLoadingAdmin(false);
-        return;
-      }
-      if (isUser2Paired) {
-        toast.error(`${user2.display_name || user2.username} is already paired! Please unpair them first.`);
-        setLoadingAdmin(false);
-        return;
-      }
-
-      // Insert real couple record in Supabase
-      const { error: coupleErr } = await supabase
-        .from('couples')
-        .insert({
-          user1_id: adminPairUser1,
-          user2_id: adminPairUser2,
-          couple_icon: '💕',
-          primary_color: '350 89% 60%',
-          secondary_color: '350 80% 95%',
-          font_choice: 'default',
-        });
-
-      if (coupleErr) throw coupleErr;
-
-      // Update profiles to paired in Supabase
-      const { error: p1Err } = await supabase
-        .from('profiles')
-        .update({ is_paired: true })
-        .eq('user_id', adminPairUser1);
-
-      if (p1Err) throw p1Err;
-
-      const { error: p2Err } = await supabase
-        .from('profiles')
-        .update({ is_paired: true })
-        .eq('user_id', adminPairUser2);
-
-      if (p2Err) throw p2Err;
-
-      toast.success(`Successfully paired ${user1.display_name || user1.username} & ${user2.display_name || user2.username}! 💕`);
+      const name = (id: string) => {
+        const found = allProfiles.find((p) => p.user_id === id);
+        return found?.display_name || found?.username || 'user';
+      };
+      toast.success(`Successfully paired ${name(adminPairUser1)} & ${name(adminPairUser2)}! 💕`);
       setAdminPairUser1('');
       setAdminPairUser2('');
       await loadAdminData();
       await refreshProfile();
-    } catch (err: unknown) {
-      console.error(err);
-      const errMsg = err instanceof Error ? err.message : 'Failed to pair users';
-      toast.error(errMsg);
     } finally {
       setLoadingAdmin(false);
     }
@@ -386,46 +282,14 @@ export function Settings() {
   const handleAdminUnpair = async (userId: string) => {
     setLoadingAdmin(true);
     try {
-      const targetCouple = allCouples.find(c => c.user1_id === userId || c.user2_id === userId);
-      if (!targetCouple) {
-        toast.error('No couple connection found for this user');
-        setLoadingAdmin(false);
+      const result = await adminUnpair(userId);
+      if (!result.ok) {
+        toast.error(result.error || 'Failed to unpair users');
         return;
       }
-
-      const user1Id = targetCouple.user1_id;
-      const user2Id = targetCouple.user2_id;
-
-      // Delete couple record from Supabase
-      const { error: deleteErr } = await supabase
-        .from('couples')
-        .delete()
-        .eq('id', targetCouple.id);
-
-      if (deleteErr) throw deleteErr;
-
-      // Update profiles to unpaired in Supabase
-      const { error: p1Err } = await supabase
-        .from('profiles')
-        .update({ is_paired: false })
-        .eq('user_id', user1Id);
-
-      if (p1Err) throw p1Err;
-
-      const { error: p2Err } = await supabase
-        .from('profiles')
-        .update({ is_paired: false })
-        .eq('user_id', user2Id);
-
-      if (p2Err) throw p2Err;
-
       toast.success('Successfully unpaired couple connection!');
       await loadAdminData();
       await refreshProfile();
-    } catch (err: unknown) {
-      console.error(err);
-      const errMsg = err instanceof Error ? err.message : 'Failed to unpair users';
-      toast.error(errMsg);
     } finally {
       setLoadingAdmin(false);
     }
@@ -435,65 +299,15 @@ export function Settings() {
     if (!targetProfile) return;
     setLoadingAdmin(true);
     try {
-      // 1. Unpair if they are currently in a couple
-      const targetCouple = allCouples.find(c => c.user1_id === targetProfile.user_id || c.user2_id === targetProfile.user_id);
-      if (targetCouple) {
-        const partnerId = targetCouple.user1_id === targetProfile.user_id ? targetCouple.user2_id : targetCouple.user1_id;
-
-        await supabase.from('couples').delete().eq('id', targetCouple.id);
-
-        if (partnerId) {
-          await supabase.from('profiles').update({ is_paired: false }).eq('user_id', partnerId);
-        }
+      const result = await adminDeleteUser(targetProfile.user_id);
+      if (!result.ok) {
+        toast.error(result.error || 'Failed to delete user profile');
+        return;
       }
-
-      // 2. Delete profile record from Supabase table
-      const { error: deleteErr } = await supabase
-        .from('profiles')
-        .delete()
-        .eq('id', targetProfile.id);
-
-      if (deleteErr) {
-        // Fallback delete by user_id
-        await supabase.from('profiles').delete().eq('user_id', targetProfile.user_id);
-      }
-
-      // 3. Clean up local mock_db_profiles cache if present
-      const mockProfilesRaw = localStorage.getItem('mock_db_profiles');
-      if (mockProfilesRaw) {
-        try {
-          const mockProfiles = JSON.parse(mockProfilesRaw);
-          const filtered = mockProfiles.filter((p: { id?: string; user_id?: string; email?: string }) => 
-            p.id !== targetProfile.id && 
-            p.user_id !== targetProfile.user_id && 
-            p.email?.toLowerCase() !== targetProfile.email?.toLowerCase()
-          );
-          localStorage.setItem('mock_db_profiles', JSON.stringify(filtered));
-        } catch (e) {
-          console.error('Error updating mock_db_profiles:', e);
-        }
-      }
-
-      // 4. Clean up mock_passwords cache if present
-      const mockPasswordsRaw = localStorage.getItem('mock_passwords');
-      if (mockPasswordsRaw && targetProfile.email) {
-        try {
-          const mockPasswords = JSON.parse(mockPasswordsRaw);
-          delete mockPasswords[targetProfile.email.toLowerCase()];
-          localStorage.setItem('mock_passwords', JSON.stringify(mockPasswords));
-        } catch (e) {
-          console.error('Error updating mock_passwords:', e);
-        }
-      }
-
       toast.success(`Permanently erased account and profile for ${targetProfile.display_name || targetProfile.username}! 🗑️`);
       setDeleteTargetProfile(null);
       await loadAdminData();
       await refreshProfile();
-    } catch (err: unknown) {
-      console.error('Failed to delete profile:', err);
-      const errMsg = err instanceof Error ? err.message : 'Failed to delete user profile';
-      toast.error(errMsg);
     } finally {
       setLoadingAdmin(false);
     }
@@ -514,113 +328,57 @@ export function Settings() {
     }
   };
 
-  const handleSearch = async () => {
-    if (!searchQuery.trim()) return;
-    
-    setSearching(true);
-    setSearchResults([]);
-    
+  const connectWithUser = async (user: SearchResult) => {
+    setLoadingPairing(true);
     try {
-      const { data, error } = await supabase
-        .rpc('search_partner', { search_query: searchQuery });
-        
-      if (error) {
-        console.error(error);
-        toast.error('Failed to search');
-      } else if (data) {
-        setSearchResults(data);
-        if (data.length === 0) {
-          toast.info('No unpaired users found matching that name/email');
-        }
+      const result = await sendPairRequest({ userId: user.user_id });
+      if (!result.ok) {
+        toast.error(result.error || 'Could not send the request');
+        return;
       }
-    } catch (err) {
-      console.error(err);
-      toast.error('Search failed');
+      toast.success(`${user.display_name || user.username} will see your pairing request.`);
+      setSearchResults([]);
+      setSearchQuery('');
     } finally {
-      setSearching(false);
+      setLoadingPairing(false);
     }
   };
 
-  const connectWithUser = async (user: SearchResult) => {
-    setPartnerCode(user.couple_code);
-    handlePair(user.couple_code);
-  };
-
-  const handlePair = async (codeToUse?: string) => {
-    const code = codeToUse || partnerCode;
-    if (!code.trim() || !profile) return;
-
+  const handlePair = async () => {
+    const code = partnerCode.trim();
+    if (!code) return;
     setLoadingPairing(true);
     try {
-      const { data: partnerProfile, error: findError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('couple_code', code.toUpperCase())
-        .single();
-
-      if (findError || !partnerProfile) {
-        toast.error('Invalid couple code. Please check and try again.');
-        setLoadingPairing(false);
+      const result = await sendPairRequest({ code });
+      if (!result.ok) {
+        toast.error(result.error || 'Could not send the request');
         return;
       }
-
-      if (partnerProfile.user_id === profile.user_id) {
-        toast.error("You can't pair with yourself!");
-        setLoadingPairing(false);
-        return;
-      }
-
-      if (partnerProfile.is_paired) {
-        const { data: couples1 } = await supabase
-          .from('couples')
-          .select('*')
-          .eq('user1_id', profile.user_id)
-          .eq('user2_id', partnerProfile.user_id);
-          
-        const { data: couples2 } = await supabase
-          .from('couples')
-          .select('*')
-          .eq('user2_id', profile.user_id)
-          .eq('user1_id', partnerProfile.user_id);
-          
-        const existingCouple = (couples1 && couples1.length > 0) ? couples1[0] : (couples2 && couples2.length > 0) ? couples2[0] : null;
-          
-        if (existingCouple) {
-          await supabase.from('profiles').update({ is_paired: true }).eq('user_id', profile.user_id);
-          await refreshProfile();
-          toast.success('Successfully paired! 💕');
-          setLoadingPairing(false);
-          return;
-        } else {
-          toast.error('This user is already paired with someone.');
-          setLoadingPairing(false);
-          return;
-        }
-      }
-
-      const { error: coupleError } = await supabase.from('couples').insert({
-        user1_id: profile.user_id,
-        user2_id: partnerProfile.user_id,
-      });
-
-      if (coupleError) {
-        toast.error('Failed to create pair. Please try again.');
-        setLoadingPairing(false);
-        return;
-      }
-
-      await Promise.all([
-        supabase.from('profiles').update({ is_paired: true }).eq('user_id', profile.user_id),
-        supabase.from('profiles').update({ is_paired: true }).eq('user_id', partnerProfile.user_id),
-      ]);
-
-      toast.success('Successfully paired! 💕');
-      await refreshProfile();
-      window.location.reload();
-    } catch (err) {
-      toast.error('Something went wrong. Please try again.');
+      toast.success('Pairing request sent. Your partner must accept it.');
+      setPartnerCode('');
     } finally {
       setLoadingPairing(false);
+    }
+  };
+
+  const handleSearch = async () => {
+    if (!searchQuery.trim()) return;
+
+    setSearching(true);
+    setSearchResults([]);
+
+    try {
+      const { results, error } = await searchPartner(searchQuery);
+      if (error) {
+        toast.error(error);
+      } else {
+        setSearchResults(results as unknown as SearchResult[]);
+        if (results.length === 0) {
+          toast.info('No unpaired user matched exactly. Try their full username or email.');
+        }
+      }
+    } finally {
+      setSearching(false);
     }
   };
 
@@ -794,7 +552,7 @@ export function Settings() {
     setPrivacyKey(privacyKey);
     setIsE2EEActive(true);
     setPrivacyKeyInput('');
-    toast.success('End-to-End Encryption activated! 💕');
+    toast.success('Message encryption enabled on this device');
   };
 
   const filteredProfiles = allProfiles.filter(p => {
@@ -809,12 +567,12 @@ export function Settings() {
 
   return (
     <div className="flex-1 overflow-y-auto p-4 pb-32">
-      <div className={`${profile?.email === 'ariel.m@decouvertquatrieme.online' ? 'max-w-4xl' : 'max-w-lg'} mx-auto space-y-8`}>
+      <div className={`${isAdmin ? 'max-w-4xl' : 'max-w-lg'} mx-auto space-y-8`}>
         <div className="flex items-center justify-between">
           <h2 className="font-elegant text-2xl font-semibold text-foreground">
             Settings
           </h2>
-          {profile?.email === 'ariel.m@decouvertquatrieme.online' && (
+          {isAdmin && (
             <span className="text-xs bg-red-500/15 text-red-500 border border-red-500/20 px-3 py-1 rounded-full font-mono font-medium tracking-wide">
               Administrator Logged In
             </span>
@@ -822,7 +580,7 @@ export function Settings() {
         </div>
 
         {/* Creator Administration Portal */}
-        {profile?.email === 'ariel.m@decouvertquatrieme.online' && (
+        {isAdmin && (
           <div className="glass-card rounded-xl p-6 space-y-6 border border-primary/30 shadow-glow relative overflow-hidden animate-scale-in">
             <div className="absolute top-0 right-0 w-24 h-24 bg-primary/10 rounded-bl-full pointer-events-none" />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border/60">
@@ -1203,8 +961,12 @@ export function Settings() {
                                     variant="ghost"
                                     size="icon"
                                     onClick={() => handleAdminResetPassword(p)}
-                                    className="h-7 w-7 text-primary hover:text-primary hover:bg-primary/10"
-                                    title={`Set/Reset password for ${p.display_name || p.username}`}
+                                    className={`h-7 w-7 hover:bg-primary/10 ${p.has_account === false ? 'text-amber-500 hover:text-amber-500' : 'text-primary hover:text-primary'}`}
+                                    title={
+                                      p.has_account === false
+                                        ? `Create a login for ${p.display_name || p.username} (legacy profile)`
+                                        : `Set/Reset password for ${p.display_name || p.username}`
+                                    }
                                   >
                                     <KeyRound className="h-3.5 w-3.5" />
                                   </Button>
@@ -1246,18 +1008,25 @@ export function Settings() {
                 <DialogHeader>
                   <DialogTitle className="flex items-center gap-2 text-lg font-semibold">
                     <KeyRound className="h-5 w-5 text-primary" />
-                    Set Password for {resetPasswordTargetProfile?.display_name || resetPasswordTargetProfile?.username}
+                    {resetPasswordTargetProfile?.has_account === false ? 'Create Login for' : 'Set Password for'}{' '}
+                    {resetPasswordTargetProfile?.display_name || resetPasswordTargetProfile?.username}
                   </DialogTitle>
                 </DialogHeader>
                 <div className="space-y-4 pt-2">
                   <p className="text-xs text-muted-foreground">
-                    Enter the new password for <span className="font-semibold text-foreground">{resetPasswordTargetProfile?.email}</span>.
+                    {resetPasswordTargetProfile?.has_account === false
+                      ? 'This profile was created before accounts existed. Give it a password so it can sign in with'
+                      : 'Enter the new password for'}{' '}
+                    <span className="font-semibold text-foreground">{resetPasswordTargetProfile?.email}</span>.
+                    {resetPasswordTargetProfile?.has_account === false
+                      ? ' Chats, memories and the couple connection stay attached.'
+                      : ''}
                   </p>
                   <div className="space-y-1.5">
                     <Label className="text-xs font-medium">New Password</Label>
                     <Input
                       type="password"
-                      placeholder="Minimum 6 characters"
+                      placeholder="Minimum 8 characters"
                       value={adminNewPassword}
                       onChange={(e) => setAdminNewPassword(e.target.value)}
                       className="text-xs"
@@ -1281,28 +1050,40 @@ export function Settings() {
                       size="sm"
                       onClick={async () => {
                         if (!resetPasswordTargetProfile) return;
-                        if (adminNewPassword.length < 6) {
-                          toast.error('Password must be at least 6 characters.');
+                        if (adminNewPassword.length < 8) {
+                          toast.error('Password must be at least 8 characters.');
                           return;
                         }
+                        const target = resetPasswordTargetProfile;
                         setLoadingAdmin(true);
                         try {
-                          const passwords = JSON.parse(localStorage.getItem('mock_passwords') || '{}');
-                          passwords[resetPasswordTargetProfile.email.toLowerCase()] = adminNewPassword;
-                          localStorage.setItem('mock_passwords', JSON.stringify(passwords));
-                          toast.success(`Password updated for ${resetPasswordTargetProfile.display_name || resetPasswordTargetProfile.username} (${resetPasswordTargetProfile.email})! 💕`);
+                          const result = target.has_account === false
+                            ? await adminAdoptProfile(target.id, adminNewPassword)
+                            : await adminSetPassword(target.user_id, adminNewPassword);
+                          if (!result.ok) {
+                            toast.error(result.error || 'Failed to update user password');
+                            return;
+                          }
+                          toast.success(
+                            `${target.has_account === false ? 'Login created' : 'Password updated'} for ${target.display_name || target.username} (${target.email})! 💕`,
+                          );
                           setResetPasswordTargetProfile(null);
                           setAdminNewPassword('');
-                        } catch (err) {
-                          toast.error('Failed to update user password');
+                          await loadAdminData();
                         } finally {
                           setLoadingAdmin(false);
                         }
                       }}
-                      disabled={loadingAdmin || adminNewPassword.length < 6}
+                      disabled={loadingAdmin || adminNewPassword.length < 8}
                       className="text-xs gradient-romantic"
                     >
-                      {loadingAdmin ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Set Password'}
+                      {loadingAdmin ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : resetPasswordTargetProfile?.has_account === false ? (
+                        'Create Login'
+                      ) : (
+                        'Set Password'
+                      )}
                     </Button>
                   </div>
                 </div>
@@ -1531,6 +1312,8 @@ export function Settings() {
                 <TabsTrigger value="search" className="text-xs">Search Partner</TabsTrigger>
               </TabsList>
 
+              <PairRequests onAccepted={async () => { await refreshProfile(); }} />
+
               <TabsContent value="code" className="space-y-4 pt-1">
                 <div className="bg-secondary/40 border border-border/60 rounded-xl p-4 text-center">
                   <span className="text-xs font-medium text-muted-foreground block mb-2">
@@ -1562,15 +1345,15 @@ export function Settings() {
                   <Label className="text-xs font-medium">Enter Partner's Invitation Code</Label>
                   <div className="flex gap-2">
                     <Input
-                      placeholder="e.g. AB12CD"
+                      placeholder="Invitation code"
                       value={partnerCode}
                       onChange={(e) => setPartnerCode(e.target.value.toUpperCase())}
-                      maxLength={6}
+                      maxLength={12}
                       className="text-center font-mono tracking-widest text-base uppercase bg-background/50 h-10"
                     />
                     <Button
                       onClick={() => handlePair()}
-                      disabled={loadingPairing || partnerCode.length !== 6}
+                      disabled={loadingPairing || partnerCode.trim().length < 6}
                       className="gradient-romantic text-primary-foreground h-10 px-4"
                     >
                       {loadingPairing ? (
@@ -1822,7 +1605,7 @@ export function Settings() {
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Lock className="h-4 w-4 text-primary" />
-                  <Label>End-to-End Encryption</Label>
+                  <Label>Message Encryption</Label>
                 </div>
                 <div className={`text-xs px-2 py-1 rounded-full ${isE2EEActive ? 'bg-green-500/10 text-green-500' : 'bg-amber-500/10 text-amber-500'}`}>
                   {isE2EEActive ? 'Active' : 'Not Setup'}
@@ -1832,8 +1615,10 @@ export function Settings() {
               {!isE2EEActive ? (
                 <div className="space-y-3 pt-2">
                   <p className="text-xs text-muted-foreground">
-                    Set a shared Privacy Key with your partner to enable End-to-End Encryption.
-                    This key stays on your device and is never sent to our servers.
+                    Set a shared Privacy Key to encrypt new messages on this device before they sync.
+                    The key is never sent to the server, but anyone who knows the phrase can read the
+                    messages and older messages stay unencrypted. Server access is controlled separately
+                    by your account session.
                   </p>
                   <div className="flex gap-2">
                     <Input
@@ -1850,7 +1635,7 @@ export function Settings() {
                 </div>
               ) : (
                 <p className="text-xs text-green-600 bg-green-50 dark:bg-green-900/10 p-2 rounded">
-                  ✅ Your messages are being encrypted with your private key.
+                  ✅ New messages are encrypted with your privacy key before syncing.
                 </p>
               )}
             </div>

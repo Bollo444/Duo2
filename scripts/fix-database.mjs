@@ -3,8 +3,20 @@
 
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://hmhpusxuuutrgpaopqqz.supabase.co';
-const SUPABASE_SERVICE_KEY = 'REMOVED-SECRET';
+// Admin-only maintenance script. Credentials come from the environment and are
+// never committed; rotate any key that has ever been pasted into this file.
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+if (!SUPABASE_URL.startsWith('http') || !SUPABASE_SERVICE_KEY) {
+  console.error('❌ Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in the environment.');
+  process.exit(1);
+}
+if (!process.argv.includes('--confirm')) {
+  console.error('❌ This script lists auth users and rewrites profiles.');
+  console.error('   Re-run with --confirm once you are sure this is the intended project.');
+  process.exit(1);
+}
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 

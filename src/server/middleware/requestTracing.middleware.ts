@@ -20,8 +20,15 @@ interface TracingRequest extends Request {
  */
 export function requestTracingMiddleware() {
   return (req: TracingRequest, res: Response, next: NextFunction) => {
-    // Generate or extract request ID
-    const requestId = req.headers['x-request-id']?.toString() || uuidv4();
+    // Generate or extract request ID. Client values are sanitized so they
+    // cannot inject forged log lines or unbounded data into the logs.
+    const incoming = req.headers['x-request-id'];
+    const candidate = Array.isArray(incoming) ? incoming[0] : incoming;
+    const requestId =
+      typeof candidate === 'string' && /^[A-Za-z0-9._-]{8,128}$/.test(candidate) ? candidate : uuidv4();
+
+    // Log the path only: query strings can carry sensitive values.
+    const safePath = req.originalUrl.split('?')[0];
 
     // Attach to request object
     req.requestId = requestId;
@@ -34,7 +41,7 @@ export function requestTracingMiddleware() {
     res.setHeader('X-Request-ID', requestId);
 
     // Log request arrival
-    req.logger.info(`${req.method} ${req.originalUrl} - Request received`);
+    req.logger.info(`${req.method} ${safePath} - Request received`);
 
     // Log response completion
     res.on('finish', () => {
@@ -42,10 +49,10 @@ export function requestTracingMiddleware() {
       const status = res.statusCode;
       const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
 
-      req.logger[level](`${req.method} ${req.originalUrl} - ${status} ${statusText(status)} - ${duration}ms`, {
+      req.logger[level](`${req.method} ${safePath} - ${status} ${statusText(status)} - ${duration}ms`, {
         metadata: {
           method: req.method,
-          url: req.originalUrl,
+          url: safePath,
           status,
           duration,
           userAgent: req.get('user-agent'),

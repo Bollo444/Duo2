@@ -5,8 +5,9 @@ import { App } from './app';
 import logger from './logger';
 import { initializeRedis } from './redis';
 import { startAIWorker } from './workers/ai.worker';
+import { store } from './store';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3200;
 const HOST = process.env.HOST || '0.0.0.0';
 
 async function bootstrap() {
@@ -15,9 +16,18 @@ async function bootstrap() {
     await initializeRedis();
     logger.info('Redis initialized successfully');
 
-    // Create application instance
+    // Create application instance (initializes the on-disk data store first)
     const app = new App();
     await app.init();
+
+    // Behind a reverse proxy/tunnel, trust exactly one hop so rate limits see
+    // the real client address. Opt in explicitly; never trust arbitrary XFF.
+    const trustProxy = process.env.TRUST_PROXY;
+    if (trustProxy) {
+      app.app.set('trust proxy', /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy);
+      logger.info(`Trust proxy configured: ${trustProxy}`);
+    }
+    logger.info(`Data store: ${store.directory}`);
 
     // Start AI worker (if enabled)
     if (process.env.AI_WORKER_ENABLED !== 'false') {

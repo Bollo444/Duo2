@@ -4,6 +4,8 @@ interface RateLimitOptions {
   windowMs: number;
   max: number;
   message?: string;
+  /** Bucket key. Defaults to the authenticated user, then client IP. */
+  key?: (req: Request) => string;
 }
 
 interface Bucket {
@@ -12,23 +14,35 @@ interface Bucket {
 }
 
 const buckets = new Map<string, Bucket>();
+const MAX_BUCKETS = 50_000;
 
 /**
- * In-memory fixed-window rate limiter keyed by client IP.
+ * In-memory fixed-window rate limiter.
  *
- * Sufficient for single-process deployments; swap for Redis or a
- * gateway-level limiter when scaling horizontally.
+ * Buckets are keyed per authenticated user when available so one caller cannot
+ * exhaust the quota for everyone behind a shared reverse-proxy address.
  */
 export function rateLimit(options: RateLimitOptions) {
-  const { windowMs, max, message = 'Too many requests, please try again later.' } = options;
+  const { windowMs, max, message = 'Too many requests, please try again later.', key } = options;
 
   return (req: Request, res: Response, next: NextFunction) => {
-    const key = req.ip || req.socket.remoteAddress || 'unknown';
+    if (buckets.size > MAX_BUCKETS) {
+      const now = Date.now();
+      for (const [bucketKey, bucket] of buckets) {
+        if (bucket.resetAt <= now) buckets.delete(bucketKey);
+      }
+    }
+
+    const bucketKey = key
+      ? key(req)
+      : req.auth
+        ? `user:${req.auth.user.id}`
+        : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
     const now = Date.now();
 
-    const bucket = buckets.get(key);
+    const bucket = buckets.get(bucketKey);
     if (!bucket || bucket.resetAt <= now) {
-      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      buckets.set(bucketKey, { count: 1, resetAt: now + windowMs });
       next();
       return;
     }
@@ -51,4 +65,4 @@ setInterval(() => {
   for (const [key, bucket] of buckets) {
     if (bucket.resetAt <= now) buckets.delete(key);
   }
-}, PRUNE_INTERVAL_MS);
+}, PRUNE_INTERVAL_MS).unref();

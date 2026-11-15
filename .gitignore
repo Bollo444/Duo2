@@ -50,7 +50,8 @@ src/server/dist/
 .cloudflared/
 .omc/
 
-# Local development JSON database state
+# Runtime data store (users, sessions, message snapshots) — never commit
+data/
 src/server/db_storage/
 
 # OS files

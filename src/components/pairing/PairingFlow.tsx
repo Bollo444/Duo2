@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAuth } from '@/hooks/useAuth';
-import { supabase } from '@/integrations/supabase/client';
+import { sendPairRequest, searchPartner } from '@/lib/serverApi';
+import { PairRequests } from './PairRequests';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Logo } from '@/components/ui/Logo';
@@ -13,10 +14,10 @@ import { toast } from 'sonner';
 
 interface SearchResult {
   user_id: string;
-  username: string;
+  username: string | null;
   display_name: string | null;
   avatar_url: string | null;
-  couple_code: string;
+  couple_code: string | null;
 }
 
 export function PairingFlow() {
@@ -46,111 +47,49 @@ export function PairingFlow() {
     setSearchResults([]);
     
     try {
-      const { data, error } = await supabase
-        .rpc('search_partner', { search_query: searchQuery });
-        
+      const { results, error } = await searchPartner(searchQuery);
       if (error) {
-        console.error(error);
-        toast.error('Failed to search');
-      } else if (data) {
-        setSearchResults(data);
-        if (data.length === 0) {
-          toast.info('No unpaired users found matching that name/email');
+        toast.error(error);
+      } else {
+        setSearchResults(results);
+        if (results.length === 0) {
+          toast.info('No unpaired user matched exactly. Try their full username or email.');
         }
       }
-    } catch (err) {
-      console.error(err);
-      toast.error('Search failed');
     } finally {
       setSearching(false);
     }
   };
 
   const connectWithUser = async (user: SearchResult) => {
-    setPartnerCode(user.couple_code);
-    // Automatically trigger pair with this code
-    handlePair(user.couple_code);
+    setLoading(true);
+    try {
+      const result = await sendPairRequest({ userId: user.user_id });
+      if (!result.ok) {
+        toast.error(result.error || 'Could not send the request');
+        return;
+      }
+      toast.success(`${user.display_name || user.username} will see your pairing request.`);
+      setSearchResults([]);
+      setSearchQuery('');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handlePair = async (codeToUse?: string) => {
-    const code = codeToUse || partnerCode;
-    if (!code.trim() || !profile) return;
+    const code = (codeToUse || partnerCode).trim();
+    if (!code || !profile) return;
 
     setLoading(true);
     try {
-      // Find partner by couple code
-      const { data: partnerProfile, error: findError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('couple_code', code.toUpperCase())
-        .single();
-
-      if (findError || !partnerProfile) {
-        toast.error('Invalid couple code. Please check and try again.');
-        setLoading(false);
+      const result = await sendPairRequest({ code });
+      if (!result.ok) {
+        toast.error(result.error || 'Could not send the request');
         return;
       }
-
-      if (partnerProfile.user_id === profile.user_id) {
-        toast.error("You can't pair with yourself!");
-        setLoading(false);
-        return;
-      }
-
-      if (partnerProfile.is_paired) {
-        // Check if they are already paired with us (using reliable separated queries)
-        const { data: couples1 } = await supabase
-          .from('couples')
-          .select('*')
-          .eq('user1_id', profile.user_id)
-          .eq('user2_id', partnerProfile.user_id);
-          
-        const { data: couples2 } = await supabase
-          .from('couples')
-          .select('*')
-          .eq('user2_id', profile.user_id)
-          .eq('user1_id', partnerProfile.user_id);
-          
-        const existingCouple = (couples1 && couples1.length > 0) ? couples1[0] : (couples2 && couples2.length > 0) ? couples2[0] : null;
-          
-        if (existingCouple) {
-          // We are already paired with them! Update our profile to match.
-          await supabase.from('profiles').update({ is_paired: true }).eq('user_id', profile.user_id);
-          celebrate();
-          await refreshProfile();
-          toast.success('Successfully paired! 💕');
-          setLoading(false);
-          return;
-        } else {
-          toast.error('This user is already paired with someone.');
-          setLoading(false);
-          return;
-        }
-      }
-
-      // Create the couple
-      const { error: coupleError } = await supabase.from('couples').insert({
-        user1_id: profile.user_id,
-        user2_id: partnerProfile.user_id,
-      });
-
-      if (coupleError) {
-        toast.error('Failed to create pair. Please try again.');
-        setLoading(false);
-        return;
-      }
-
-      // Update both profiles to is_paired = true
-      await Promise.all([
-        supabase.from('profiles').update({ is_paired: true }).eq('user_id', profile.user_id),
-        supabase.from('profiles').update({ is_paired: true }).eq('user_id', partnerProfile.user_id),
-      ]);
-
-      celebrate();
-      toast.success('Successfully paired! 💕');
-      await refreshProfile();
-    } catch (err) {
-      toast.error('Something went wrong. Please try again.');
+      toast.success('Pairing request sent. Your partner must accept it.');
+      setPartnerCode('');
     } finally {
       setLoading(false);
     }
@@ -173,6 +112,8 @@ export function PairingFlow() {
           <p className="text-center text-muted-foreground mb-8">
             Link your accounts to start your private journey
           </p>
+
+          <PairRequests onAccepted={async () => { await refreshProfile(); }} />
 
           <Tabs defaultValue="code" className="w-full">
             <TabsList className="grid w-full grid-cols-2 mb-6">
@@ -226,15 +167,15 @@ export function PairingFlow() {
                 </h3>
                 <div className="flex gap-3">
                   <Input
-                    placeholder="Enter 6-character code"
+                    placeholder="Enter invitation code"
                     value={partnerCode}
                     onChange={(e) => setPartnerCode(e.target.value.toUpperCase())}
-                    maxLength={6}
+                    maxLength={12}
                     className="text-center text-xl font-mono tracking-widest bg-background/50 border-border h-14"
                   />
                   <Button
                     onClick={() => handlePair()}
-                    disabled={loading || partnerCode.length !== 6}
+                    disabled={loading || partnerCode.trim().length < 6}
                     className="gradient-romantic text-primary-foreground h-14 px-6 shadow-romantic hover:shadow-glow transition-all"
                   >
                     {loading ? (
@@ -267,7 +208,7 @@ export function PairingFlow() {
                     <div className="flex items-center gap-3">
                       <Avatar>
                         <AvatarImage src={user.avatar_url || undefined} />
-                        <AvatarFallback>{user.username.slice(0, 2).toUpperCase()}</AvatarFallback>
+                        <AvatarFallback>{(user.username || user.display_name || '?').slice(0, 2).toUpperCase()}</AvatarFallback>
                       </Avatar>
                       <div>
                         <p className="font-medium text-sm">{user.display_name || user.username}</p>

@@ -1,22 +1,17 @@
 #!/bin/bash
-# Ensure only one instance of DuoConnect runs
-# Kill any existing processes on port 9494
+# Build and run the DuoConnect / Duo2 production server.
+#
+# Usage: ./start.sh  (or: PORT=3000 ./start.sh)
+# This replaces the old script that ran `tsx` from a hard-coded directory and
+# killed processes on a fixed port; run it from the repository root only.
+set -euo pipefail
 
-PORT=9494
+cd "$(dirname "$0")"
 
-# Find and kill any process listening on the port
-EXISTING_PID=$(ss -tlnp "sport = :$PORT" | grep -oP 'pid=\K\d+' | head -1)
-if [ -n "$EXISTING_PID" ]; then
-  echo "Killing existing DuoConnect process (PID: $EXISTING_PID) on port $PORT"
-  kill -9 "$EXISTING_PID" 2>/dev/null
-  sleep 1
-fi
+export NODE_ENV="${NODE_ENV:-production}"
+export DATA_DIR="${DATA_DIR:-$PWD/data}"
+PORT="${PORT:-3000}"
 
-# Also kill any other tsx/node server processes that might be running
-pkill -9 -f "tsx.*src/server" 2>/dev/null
-pkill -9 -f "node.*dist/server" 2>/dev/null
-sleep 1
+npm run build
 
-# Start the server
-cd /home/ariel/duoconnect
-exec npx tsx src/server/server.ts
+exec node build/server.cjs

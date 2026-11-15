@@ -1,0 +1,664 @@
+import crypto from 'crypto';
+import { promisify } from 'util';
+import express, { NextFunction, Request, Response, Router } from 'express';
+import { rateLimit } from './middleware/rateLimit.middleware';
+import { JsonStore, store as defaultStore } from './store';
+import logger from './logger';
+
+const scrypt = promisify(crypto.scrypt) as (
+  password: crypto.BinaryLike,
+  salt: crypto.BinaryLike,
+  keylen: number,
+  options: crypto.ScryptOptions,
+) => Promise<Buffer>;
+
+const SESSION_COOKIE = 'duo_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_SESSIONS_PER_USER = 20;
+const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1 } as const;
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  username: string;
+  password_hash: string;
+  couple_code: string;
+  is_admin: boolean;
+  created_at: string;
+}
+
+export interface SessionRecord {
+  token_hash: string;
+  user_id: string;
+  created_at: string;
+  expires_at: string;
+  last_seen_at: string;
+}
+
+export interface ProfileRow {
+  id: string;
+  user_id: string;
+  username: string | null;
+  email: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
+  mood: string | null;
+  couple_code: string | null;
+  is_paired: boolean;
+  onboarding_completed: boolean | null;
+  created_at: string;
+  updated_at: string;
+  [key: string]: unknown;
+}
+
+export interface CoupleRow {
+  id: string;
+  user1_id: string;
+  user2_id: string;
+  created_at: string;
+  [key: string]: unknown;
+}
+
+export interface AuthContext {
+  user: UserRecord;
+  session: SessionRecord;
+  profile: ProfileRow | null;
+  couple: CoupleRow | null;
+}
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      auth?: AuthContext;
+    }
+  }
+}
+
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+const USERNAME_RE = /^[a-zA-Z0-9._-]{3,32}$/;
+const COUPLE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function normalizeEmail(email: unknown): string | null {
+  if (typeof email !== 'string') return null;
+  const value = email.trim().toLowerCase();
+  return EMAIL_RE.test(value) && value.length <= 254 ? value : null;
+}
+
+export function normalizeUsername(username: unknown): string | null {
+  if (typeof username !== 'string') return null;
+  const value = username.trim().toLowerCase();
+  return USERNAME_RE.test(value) ? value : null;
+}
+
+export function validatePassword(password: unknown): string | null {
+  if (typeof password !== 'string') return null;
+  if (password.length < 8 || password.length > 200) return null;
+  return password;
+}
+
+export function generateCoupleCode(length = 8): string {
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += COUPLE_CODE_ALPHABET[crypto.randomInt(COUPLE_CODE_ALPHABET.length)];
+  }
+  return out;
+}
+
+export function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16);
+  const derived = await scrypt(password, salt, 64, SCRYPT_PARAMS);
+  return `scrypt$${SCRYPT_PARAMS.N}$${SCRYPT_PARAMS.r}$${SCRYPT_PARAMS.p}$${salt.toString('hex')}$${derived.toString('hex')}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+  const [, n, r, p, saltHex, hashHex] = parts;
+  const salt = Buffer.from(saltHex, 'hex');
+  const expected = Buffer.from(hashHex, 'hex');
+  if (salt.length === 0 || expected.length === 0) return false;
+  try {
+    const derived = await scrypt(password, salt, expected.length, {
+      N: Number(n),
+      r: Number(r),
+      p: Number(p),
+    });
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+export function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=');
+    if (index < 1) continue;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(value);
+    } catch {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+function cookieIsSecure(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === 'true';
+}
+
+function setSessionCookie(res: Response, token: string): void {
+  res.cookie(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: cookieIsSecure(),
+    path: '/',
+    maxAge: SESSION_TTL_MS,
+  });
+}
+
+function clearSessionCookie(res: Response): void {
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: cookieIsSecure(),
+    path: '/',
+  });
+}
+
+export class AuthService {
+  constructor(private readonly store: JsonStore = defaultStore) {}
+
+  get adminEmail(): string {
+    return (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+  }
+
+  isAdmin(user: Pick<UserRecord, 'email' | 'is_admin'>): boolean {
+    if (user.is_admin) return true;
+    if (this.adminEmail && user.email === this.adminEmail) return true;
+    return false;
+  }
+
+  async findUserByEmail(email: string): Promise<UserRecord | undefined> {
+    const users = await this.store.read<UserRecord>('_users');
+    return users.find((u) => u.email === email);
+  }
+
+  async findUserById(id: string): Promise<UserRecord | undefined> {
+    const users = await this.store.read<UserRecord>('_users');
+    return users.find((u) => u.id === id);
+  }
+
+  async listUsers(): Promise<UserRecord[]> {
+    return this.store.read<UserRecord>('_users');
+  }
+
+  async unpairedCoupleCodeTaken(code: string): Promise<boolean> {
+    const profiles = await this.store.read<ProfileRow>('profiles');
+    return profiles.some((p) => (p.couple_code || '').toUpperCase() === code.toUpperCase());
+  }
+
+  async createUser(input: {
+    email: string;
+    password: string;
+    username: string;
+    displayName?: string;
+    isAdmin?: boolean;
+  }): Promise<{ user: UserRecord; profile: ProfileRow }> {
+    const passwordHash = await hashPassword(input.password);
+    let coupleCode = generateCoupleCode();
+    for (let i = 0; i < 5 && (await this.unpairedCoupleCodeTaken(coupleCode)); i += 1) {
+      coupleCode = generateCoupleCode();
+    }
+
+    const now = new Date().toISOString();
+    const user: UserRecord = {
+      id: crypto.randomUUID(),
+      email: input.email,
+      username: input.username,
+      password_hash: passwordHash,
+      couple_code: coupleCode,
+      is_admin: input.isAdmin ?? (this.adminEmail === input.email || (await this.userCount()) === 0),
+      created_at: now,
+    };
+
+    const profile: ProfileRow = {
+      id: crypto.randomUUID(),
+      user_id: user.id,
+      username: user.username,
+      email: user.email,
+      display_name: input.displayName?.trim() || user.username,
+      avatar_url: null,
+      mood: 'neutral',
+      couple_code: coupleCode,
+      is_paired: false,
+      onboarding_completed: false,
+      created_at: now,
+      updated_at: now,
+    };
+
+    await this.store.mutate('_users', (rows) => ({ rows: [...rows, user], result: undefined }));
+    await this.store.mutate('profiles', (rows) => ({ rows: [...rows, profile], result: undefined }));
+    return { user, profile };
+  }
+
+  /**
+   * Give an existing profile (created by the old client-only auth) real
+   * credentials without changing its user id, so couples, messages and every
+   * other couple-scoped row keep pointing at the same account.
+   */
+  async adoptProfile(profile: ProfileRow, password: string, isAdmin = false): Promise<UserRecord> {
+    const email = normalizeEmail(profile.email);
+    if (!email) throw Object.assign(new Error('Profile has no usable email'), { statusCode: 400 });
+    const users = await this.listUsers();
+    if (users.some((u) => u.id === profile.user_id || normalizeEmail(u.email) === email)) {
+      throw Object.assign(new Error('This profile already has an account'), { statusCode: 409 });
+    }
+    const now = new Date().toISOString();
+    const user: UserRecord = {
+      id: profile.user_id,
+      email,
+      username: profile.username || email.split('@')[0],
+      password_hash: await hashPassword(password),
+      couple_code: profile.couple_code || generateCoupleCode(),
+      is_admin: isAdmin,
+      created_at: profile.created_at || now,
+    };
+    await this.store.mutate<UserRecord[]>('_users', (rows) => ({
+      rows: [...(rows as UserRecord[]), user],
+      result: [],
+    }));
+    return user;
+  }
+
+  private async userCount(): Promise<number> {
+    return (await this.store.read('_users')).length;
+  }
+
+  async authenticate(email: string, password: string): Promise<UserRecord | null> {
+    const user = await this.findUserByEmail(email);
+    if (!user) {
+      // Equalize timing so unknown emails are not trivially distinguishable.
+      await verifyPassword(password, await hashPassword('timing-equalizer'));
+      return null;
+    }
+    const ok = await verifyPassword(password, user.password_hash);
+    return ok ? user : null;
+  }
+
+  async createSession(userId: string): Promise<{ token: string; session: SessionRecord }> {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const now = Date.now();
+    const session: SessionRecord = {
+      token_hash: hashToken(token),
+      user_id: userId,
+      created_at: new Date(now).toISOString(),
+      expires_at: new Date(now + SESSION_TTL_MS).toISOString(),
+      last_seen_at: new Date(now).toISOString(),
+    };
+    await this.store.mutate<SessionRecord[]>('_sessions', (rows) => {
+      const live = (rows as SessionRecord[]).filter(
+        (s) => new Date(s.expires_at).getTime() > now && s.user_id !== userId,
+      );
+      const mine = (rows as SessionRecord[]).filter(
+        (s) => new Date(s.expires_at).getTime() > now && s.user_id === userId,
+      );
+      return { rows: [...live, ...mine.slice(-(MAX_SESSIONS_PER_USER - 1)), session], result: [] };
+    });
+    return { token, session };
+  }
+
+  /** Resolve a session token (from the cookie) to an auth context. */
+  async resolveSession(token: string | undefined): Promise<AuthContext | null> {
+    if (!token || token.length < 20) return null;
+    const tokenHash = hashToken(token);
+    const sessions = await this.store.read<SessionRecord>('_sessions');
+    const session = sessions.find((s) => s.token_hash === tokenHash);
+    if (!session) return null;
+    if (new Date(session.expires_at).getTime() <= Date.now()) {
+      await this.destroySession(token);
+      return null;
+    }
+
+    const user = await this.findUserById(session.user_id);
+    if (!user) return null;
+
+    // Sliding expiry bookkeeping, at most once per hour to avoid write storms.
+    if (Date.now() - new Date(session.last_seen_at).getTime() > 60 * 60 * 1000) {
+      session.last_seen_at = new Date().toISOString();
+      await this.store.mutate<SessionRecord[]>('_sessions', (rows) => ({
+        rows: (rows as SessionRecord[]).map((s) => (s.token_hash === tokenHash ? session : s)),
+        result: [],
+      }));
+    }
+
+    return this.buildContext(user, session);
+  }
+
+  async buildContext(user: UserRecord, session: SessionRecord): Promise<AuthContext> {
+    const profiles = await this.store.read<ProfileRow>('profiles');
+    const profile = profiles.find((p) => p.user_id === user.id) || null;
+    const couples = await this.store.read<CoupleRow>('couples');
+    const couple = couples.find((c) => c.user1_id === user.id || c.user2_id === user.id) || null;
+    if (profile) profile.is_paired = Boolean(couple);
+    return { user, session, profile, couple };
+  }
+
+  async destroySession(token: string): Promise<void> {
+    const tokenHash = hashToken(token);
+    await this.store.mutate<SessionRecord[]>('_sessions', (rows) => ({
+      rows: (rows as SessionRecord[]).filter((s) => s.token_hash !== tokenHash),
+      result: [],
+    }));
+  }
+
+  async destroyUserSessions(userId: string, exceptToken?: string): Promise<void> {
+    const except = exceptToken ? hashToken(exceptToken) : null;
+    await this.store.mutate<SessionRecord[]>('_sessions', (rows) => ({
+      rows: (rows as SessionRecord[]).filter(
+        (s) => s.user_id !== userId || (except !== null && s.token_hash === except),
+      ),
+      result: [],
+    }));
+  }
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string): Promise<boolean> {
+    const user = await this.findUserById(userId);
+    if (!user) return false;
+    if (!(await verifyPassword(currentPassword, user.password_hash))) return false;
+    const passwordHash = await hashPassword(newPassword);
+    await this.store.mutate<UserRecord[]>('_users', (rows) => ({
+      rows: (rows as UserRecord[]).map((u) => (u.id === userId ? { ...u, password_hash: passwordHash } : u)),
+      result: [],
+    }));
+    return true;
+  }
+
+  /** Admin password reset. Caller must be an admin. */
+  async setPassword(userId: string, newPassword: string): Promise<boolean> {
+    const user = await this.findUserById(userId);
+    if (!user) return false;
+    const passwordHash = await hashPassword(newPassword);
+    await this.store.mutate<UserRecord[]>('_users', (rows) => ({
+      rows: (rows as UserRecord[]).map((u) => (u.id === userId ? { ...u, password_hash: passwordHash } : u)),
+      result: [],
+    }));
+    await this.destroyUserSessions(userId);
+    return true;
+  }
+
+  async requestPasswordReset(email: string): Promise<void> {
+    if (!(await this.findUserByEmail(email))) return;
+    await this.store.mutate<Record<string, unknown>[]>('_reset_requests', (rows) => ({
+      rows: [
+        ...(rows as Record<string, unknown>[]).filter(
+          (r) => r.email !== email || r.resolved_at,
+        ),
+        { id: crypto.randomUUID(), email, requested_at: new Date().toISOString(), resolved_at: null },
+      ],
+      result: [],
+    }));
+  }
+
+  async listPendingResets(): Promise<Array<{ id: string; email: string; requested_at: string }>> {
+    const rows = await this.store.read<Record<string, unknown>>('_reset_requests');
+    return rows
+      .filter((r) => !r.resolved_at)
+      .map((r) => ({ id: String(r.id), email: String(r.email), requested_at: String(r.requested_at) }));
+  }
+
+  async resolveResetRequests(email: string): Promise<void> {
+    await this.store.mutate<Record<string, unknown>[]>('_reset_requests', (rows) => ({
+      rows: (rows as Record<string, unknown>[]).map((r) =>
+        r.email === email ? { ...r, resolved_at: new Date().toISOString() } : r,
+      ),
+      result: [],
+    }));
+  }
+
+  sessionPayload(ctx: AuthContext) {
+    const { user, profile, couple } = ctx;
+    const partners = couple ? [couple.user1_id, couple.user2_id] : [];
+    return {
+      access_token: 'cookie-session',
+      expires_at: ctx.session.expires_at,
+      user: {
+        id: user.id,
+        email: user.email,
+        is_admin: this.isAdmin(user),
+        couple_id: couple?.id ?? null,
+        user_metadata: {
+          username: user.username,
+          display_name: profile?.display_name ?? user.username,
+        },
+      },
+      profile,
+      couple,
+      partner_id: couple ? partners.find((id) => id !== user.id) ?? null : null,
+    };
+  }
+
+  async findUserByCoupleCode(code: string): Promise<UserRecord | undefined> {
+    const profile = (await this.store.read<ProfileRow>('profiles')).find(
+      (p) => (p.couple_code || '').toUpperCase() === code,
+    );
+    if (!profile) return undefined;
+    return this.findUserById(profile.user_id);
+  }
+}
+
+export function sessionMiddleware(auth: AuthService) {
+  return async (req: Request, _res: Response, next: NextFunction) => {
+    try {
+      const cookies = parseCookies(req.headers.cookie);
+      const ctx = await auth.resolveSession(cookies[SESSION_COOKIE]);
+      if (ctx) req.auth = ctx;
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+export function requireAuth(req: Request, res: Response, next: NextFunction): void {
+  if (!req.auth) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  next();
+}
+
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.auth) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return;
+  }
+  if (!(req.app.locals.authService as AuthService).isAdmin(req.auth.user)) {
+    res.status(403).json({ error: 'Forbidden' });
+    return;
+  }
+  next();
+}
+
+/**
+ * Reject cross-site state-changing requests. SameSite=strict already keeps the
+ * session cookie off cross-site requests; this is defence in depth and also
+ * blocks browser-driven form posts from a compromised same-site origin list.
+ */
+export function requireSameOrigin(req: Request, res: Response, next: NextFunction): void {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    next();
+    return;
+  }
+  const origin = req.get('origin');
+  const allowed = new Set<string>();
+  const clientUrl = process.env.CLIENT_URL;
+  if (clientUrl) {
+    try {
+      allowed.add(new URL(clientUrl).origin);
+    } catch {
+      /* ignore malformed config */
+    }
+  }
+  const host = req.get('host');
+  if (host) {
+    allowed.add(`https://${host}`);
+    allowed.add(`http://${host}`);
+  }
+  if (origin && !allowed.has(origin)) {
+    res.status(403).json({ error: 'Origin not allowed' });
+    return;
+  }
+  const site = req.get('sec-fetch-site');
+  if (site && site !== 'same-origin' && site !== 'none') {
+    res.status(403).json({ error: 'Cross-site request blocked' });
+    return;
+  }
+  next();
+}
+
+function userKey(req: Request): string {
+  return req.auth ? `user:${req.auth.user.id}` : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
+}
+
+export function createAuthRouter(auth: AuthService): Router {
+  const router = Router();
+  const loginLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20, key: (req) => `login:${req.ip}` });
+  const signupLimiter = rateLimit({ windowMs: 60 * 60_000, max: 10, key: (req) => `signup:${req.ip}` });
+  const resetLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, key: (req) => `reset:${req.ip}` });
+  const authLimiter = rateLimit({ windowMs: 60_000, max: 60, key: userKey });
+
+  router.post('/signup', signupLimiter, async (req, res, next) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const password = validatePassword(req.body?.password);
+      const username = normalizeUsername(req.body?.username);
+      if (!email || !password || !username) {
+        res.status(400).json({
+          error: 'A valid email, a username (3-32 letters, digits, . _ -) and a password of 8+ characters are required.',
+        });
+        return;
+      }
+      if (await auth.findUserByEmail(email)) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+      const users = await auth.listUsers();
+      if (users.some((u) => u.username === username)) {
+        res.status(409).json({ error: `The username "${username}" is already taken.` });
+        return;
+      }
+
+      const { user } = await auth.createUser({
+        email,
+        password,
+        username,
+        displayName: typeof req.body?.display_name === 'string' ? req.body.display_name : undefined,
+      });
+      const { token, session } = await auth.createSession(user.id);
+      setSessionCookie(res, token);
+
+      const ctx = await auth.buildContext(user, session);
+      res.status(201).json(auth.sessionPayload(ctx));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/login', loginLimiter, async (req, res, next) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      if (!email || !password) {
+        res.status(400).json({ error: 'Email and password are required.' });
+        return;
+      }
+      const user = await auth.authenticate(email, password);
+      if (!user) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+      const { token, session } = await auth.createSession(user.id);
+      setSessionCookie(res, token);
+      const ctx = await auth.buildContext(user, session);
+      res.json(auth.sessionPayload(ctx));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/logout', authLimiter, async (req, res, next) => {
+    try {
+      const cookies = parseCookies(req.headers.cookie);
+      const token = cookies[SESSION_COOKIE];
+      if (token) await auth.destroySession(token);
+      clearSessionCookie(res);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/session', authLimiter, async (req, res, next) => {
+    try {
+      if (!req.auth) {
+        res.status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+      res.json(auth.sessionPayload(req.auth));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/password', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const current = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+      const next_ = validatePassword(req.body?.new_password);
+      if (!current || !next_) {
+        res.status(400).json({ error: 'Current password and a new password of 8+ characters are required.' });
+        return;
+      }
+      const ok = await auth.changePassword(req.auth!.user.id, current, next_);
+      if (!ok) {
+        res.status(403).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      const cookies = parseCookies(req.headers.cookie);
+      await auth.destroyUserSessions(req.auth!.user.id, cookies[SESSION_COOKIE]);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/reset-request', resetLimiter, async (req, res, next) => {
+    try {
+      const email = normalizeEmail(req.body?.email);
+      if (email) {
+        await auth.requestPasswordReset(email);
+        logger.info(`Password reset requested for ${email}`);
+      }
+      // Always the same response: no account-existence oracle, no code in the response.
+      res.json({
+        ok: true,
+        message: 'If an account exists for that email, your account admin will be able to set a new password.',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  return router;
+}
+
+export { SESSION_COOKIE };

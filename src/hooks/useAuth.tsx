@@ -42,9 +42,10 @@ interface AuthContextType {
   signUp: (email: string, password: string, username: string) => Promise<{ error: Error | null }>;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
-  resetPassword: (email: string) => Promise<{ error: Error | null }>;
-  updatePassword: (password: string) => Promise<{ error: Error | null }>;
+  resetPassword: (email: string) => Promise<{ error: Error | null; message?: string }>;
+  updatePassword: (password: string, currentPassword?: string) => Promise<{ error: Error | null }>;
   refreshProfile: () => Promise<void>;
+  isAdmin: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [partner, setPartner] = useState<Profile | null>(null);
   const [couple, setCouple] = useState<Couple | null>(null);
   const [loading, setLoading] = useState(true);
+  const isAdmin = Boolean((session?.user as { is_admin?: boolean } | null)?.is_admin);
 
   const fetchProfile = async (userId: string) => {
     const { data, error } = await supabase
@@ -114,30 +116,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setCouple(coupleData);
       const partnerData = await fetchPartner(coupleData, user.id);
       setPartner(partnerData);
-      
-      // Auto-heal profile is_paired flag if it was false in the profiles database
-      if (profileData && !profileData.is_paired) {
-        console.log('Self-healing profile: setting is_paired to true based on active couple entry');
-        const healedProfile = { ...profileData, is_paired: true };
-        setProfile(healedProfile);
-        await supabase
-          .from('profiles')
-          .update({ is_paired: true })
-          .eq('user_id', user.id);
-      }
+      // Pairing state is derived from the couple record, which only the server
+      // can create or remove; never from a client-writable profile flag.
+      if (profileData) setProfile({ ...profileData, is_paired: true });
     } else {
       setCouple(null);
       setPartner(null);
-      // Auto-heal profile is_paired flag if it was true but no active couple entry exists
-      if (profileData && profileData.is_paired) {
-        console.log('Self-healing profile: setting is_paired to false as no couple entry was found');
-        const healedProfile = { ...profileData, is_paired: false };
-        setProfile(healedProfile);
-        await supabase
-          .from('profiles')
-          .update({ is_paired: false })
-          .eq('user_id', user.id);
-      }
+      if (profileData) setProfile({ ...profileData, is_paired: false });
     }
   }, [user]);
 
@@ -253,65 +238,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = async (email: string, password: string, username: string) => {
-    const redirectUrl = `${window.location.origin}/`;
     const cleanEmail = email.trim().toLowerCase();
     const cleanUsername = username.trim().toLowerCase();
 
-    // Check if an account with this email or username already exists
-    try {
-      const { data: existingProfiles } = await supabase.from('profiles').select('email, username');
-      if (existingProfiles && existingProfiles.length > 0) {
-        const emailMatch = existingProfiles.some((p: { email?: string }) => p.email?.trim().toLowerCase() === cleanEmail);
-        if (emailMatch) {
-          return { error: new Error(`An account with the email address "${cleanEmail}" already exists. If an account was set up for you, please Sign In with your email and password instead.`) };
-        }
-        if (cleanUsername) {
-          const usernameMatch = existingProfiles.some((p: { username?: string }) => p.username?.trim().toLowerCase() === cleanUsername);
-          if (usernameMatch) {
-            return { error: new Error(`The username "@${cleanUsername}" is already taken. Please choose a different username.`) };
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('Error checking existing profiles prior to sign up:', err);
-    }
-
-    const { data, error } = await supabase.auth.signUp({
+    // Validation and duplicate checks are enforced by the server; the client
+    // only supplies the fields.
+    const { error } = await supabase.auth.signUp({
       email: cleanEmail,
       password,
       options: {
-        emailRedirectTo: redirectUrl,
         data: {
           username: cleanUsername,
           display_name: cleanUsername,
-        }
+        },
       },
     });
 
-    if (error) return { error };
-
-    if (data.user) {
-      // Ensure profile record exists and has matching username and display name
-      try {
-        await supabase.from('profiles').upsert({
-          user_id: data.user.id,
-          email: cleanEmail,
-          username: cleanUsername,
-          display_name: cleanUsername,
-          avatar_url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop',
-          mood: 'neutral',
-          couple_code: Math.floor(100000 + Math.random() * 900000).toString(),
-          is_paired: false,
-          onboarding_completed: false,
-          updated_at: new Date().toISOString()
-        }, { onConflict: 'user_id' });
-      } catch (upsertErr) {
-        console.warn('Note on profile upsert after signup:', upsertErr);
-      }
-      return { error: null };
-    }
-
-    return { error: null };
+    return { error: error ?? null };
   };
 
   const signIn = async (email: string, password: string) => {
@@ -331,47 +274,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const resetPassword = async (email: string) => {
     const cleanEmail = email.trim().toLowerCase();
-    const redirectUrl = `${window.location.origin}/#type=recovery`;
-
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-    if (supabaseUrl && supabaseAnonKey && supabaseUrl.startsWith('http')) {
-      try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const realSupabase = createClient(supabaseUrl, supabaseAnonKey);
-        const { error } = await realSupabase.auth.resetPasswordForEmail(cleanEmail, {
-          redirectTo: redirectUrl,
-        });
-        if (error) return { error };
-        return { error: null };
-      } catch (err: unknown) {
-        console.error('Supabase resetPassword error:', err);
-      }
-    }
-
-    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-      redirectTo: redirectUrl,
-    });
-    return { error };
+    // The server records the request for an admin and never returns a reset
+    // code to the caller.
+    const { data, error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+    if (error) return { error };
+    return { error: null, message: (data as { message?: string } | null)?.message };
   };
 
-  const updatePassword = async (password: string) => {
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-    if (supabaseUrl && supabaseAnonKey && supabaseUrl.startsWith('http')) {
-      try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const realSupabase = createClient(supabaseUrl, supabaseAnonKey);
-        const { error } = await realSupabase.auth.updateUser({ password });
-        if (error) return { error };
-        return { error: null };
-      } catch (err: unknown) {
-        console.error('Supabase updateUser error:', err);
-      }
+  const updatePassword = async (password: string, currentPassword?: string) => {
+    if (password.length < 8) {
+      return { error: new Error('Password must be at least 8 characters') };
     }
-
-    const { error } = await supabase.auth.updateUser({ password });
-    return { error };
+    const { error } = await supabase.auth.updateUser({ password, current_password: currentPassword });
+    return { error: error ?? null };
   };
 
   return (
@@ -379,6 +294,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         session,
+        isAdmin,
         profile,
         partner,
         couple,

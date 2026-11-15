@@ -1,0 +1,11 @@
+# Extends the default gitleaks rules. Historical commits still need a one-time
+# purge (see the security notes in README) — this config prevents *new* leaks.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures and documentation placeholders"
+paths = [
+  '''src/server/security\.test\.ts''',
+  '''\.env\.example''',
+]

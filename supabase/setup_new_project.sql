@@ -98,9 +98,10 @@ CREATE POLICY "Users can insert own profile" ON public.profiles
 CREATE POLICY "Users can update own profile" ON public.profiles
   FOR UPDATE USING (auth.uid() = user_id);
 
--- Allow viewing profiles by couple_code for pairing
-CREATE POLICY "Anyone can view profiles by couple_code" ON public.profiles
-  FOR SELECT USING (couple_code IS NOT NULL);
+-- NOTE: pairing search is served by public.search_partner(), which is
+-- SECURITY DEFINER, exact-match only and authenticated-only. There must be no
+-- blanket SELECT policy on profiles: any policy using
+-- `USING (couple_code IS NOT NULL)` is effectively "every row is world-readable".
 
 -- Couples policies
 CREATE POLICY "Users can view own couple" ON public.couples
@@ -179,7 +180,7 @@ CREATE POLICY "Users can delete own location" ON public.location_shares
 CREATE OR REPLACE FUNCTION public.update_updated_at_column()
 RETURNS TRIGGER 
 SECURITY INVOKER
-SET search_path = public
+SET search_path = public, pg_temp
 LANGUAGE plpgsql
 AS $$
 BEGIN
@@ -205,36 +206,54 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.location_shares;
 -- 5. Storage
 -- ==========
 
--- Create the storage bucket for couple media
+-- Private bucket: objects are served only through short-lived signed URLs or
+-- RLS-checked requests, and only to members of the owning couple.
 INSERT INTO storage.buckets (id, name, public)
-VALUES ('couple-media', 'couple-media', true)
+VALUES ('couple-media', 'couple-media', false)
 ON CONFLICT (id) DO NOTHING;
 
--- Policy to allow authenticated users to view files in the bucket
-CREATE POLICY "Public Access"
+CREATE POLICY "Couple members can read their media"
 ON storage.objects FOR SELECT
-USING ( bucket_id = 'couple-media' );
+USING (
+  bucket_id = 'couple-media'
+  AND (storage.foldername(name))[1] IN (
+    SELECT c.id::text FROM public.couples c
+    WHERE c.user1_id = auth.uid() OR c.user2_id = auth.uid()
+  )
+);
 
--- Policy to allow authenticated users to upload files to the bucket
-CREATE POLICY "Authenticated users can upload media"
+CREATE POLICY "Couple members can upload their media"
 ON storage.objects FOR INSERT
 WITH CHECK (
-  bucket_id = 'couple-media' AND
-  auth.role() = 'authenticated'
+  bucket_id = 'couple-media'
+  AND (storage.foldername(name))[1] IN (
+    SELECT c.id::text FROM public.couples c
+    WHERE c.user1_id = auth.uid() OR c.user2_id = auth.uid()
+  )
 );
 
--- Policy to allow users to update their own files
-CREATE POLICY "Users can update their own files"
+CREATE POLICY "Couple members can update their media"
 ON storage.objects FOR UPDATE
 USING (
-  bucket_id = 'couple-media' AND
-  auth.uid() = owner
+  bucket_id = 'couple-media'
+  AND (storage.foldername(name))[1] IN (
+    SELECT c.id::text FROM public.couples c
+    WHERE c.user1_id = auth.uid() OR c.user2_id = auth.uid()
+  )
 );
 
--- Policy to allow users to delete their own files
-CREATE POLICY "Users can delete their own files"
+CREATE POLICY "Couple members can delete their media"
 ON storage.objects FOR DELETE
 USING (
-  bucket_id = 'couple-media' AND
-  auth.uid() = owner
+  bucket_id = 'couple-media'
+  AND (storage.foldername(name))[1] IN (
+    SELECT c.id::text FROM public.couples c
+    WHERE c.user1_id = auth.uid() OR c.user2_id = auth.uid()
+  )
 );
+
+
+-- ============================================================================
+-- Privileged function rights (see 20260315000000_security_hardening.sql)
+-- ============================================================================
+REVOKE ALL ON FUNCTION public.send_due_scheduled_messages() FROM PUBLIC, anon, authenticated;

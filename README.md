@@ -86,21 +86,21 @@ Visit `http://localhost:3000` to see your local app. The configured Cloudflare Z
 
 ### Single-Command Startup
 
-`./start.sh` is a convenience launcher for single-instance hosts: it kills any stale server process on its port, then boots the server via `tsx`. **Note:** it is tuned for a specific host (`PORT=9494` kill-check, hardcoded app path) — adjust the path at the top if you use it on another machine.
+`./start.sh` builds the app and runs the production server from the repository root (it no longer kills processes on a hard-coded port or runs `tsx` from another checkout).
 
 ### Production Mode (Single Binary)
 
 The backend Express server serves the built frontend directly — one process, no separate Vite server:
 
 ```bash
-# Build frontend (vite) + bundle server (esbuild) into dist/server.cjs
+# Build frontend (vite → dist/) + bundle server (esbuild → build/server.cjs)
 npm run build
 
 # Start the combined production server
 npm run start
 ```
 
-The Express server serves `dist/` as static files with an SPA fallback, handling all non-API routes through `index.html`. Ideal for production where you only need one process.
+The Express server serves `dist/` as static files with an SPA fallback, handling all non-API routes through `index.html`. Ideal for production where you only need one process. The server bundle lives **outside** `dist/` (`build/server.cjs`) so it can never be downloaded as a static asset.
 
 ### Docker Alternative
 
@@ -161,14 +161,27 @@ The containerized server is built from `Dockerfile.server` (Node 20-alpine, `tsc
 
 All required environment variables are listed in `.env.example`. Copy it to `.env` and fill in your values.
 
-### Supabase (Required)
+### Server (Required)
 ```env
-VITE_SUPABASE_PROJECT_ID=your_project_id
-VITE_SUPABASE_PUBLISHABLE_KEY=your_publishable_key
+DATA_DIR=./data
+ADMIN_EMAIL=you@example.com        # account allowed to use Settings -> Admin
+CLIENT_URL=https://your-app.example
+SOCKET_CORS_ORIGIN=https://your-app.example
+TRUST_PROXY=1                      # behind a reverse proxy/tunnel
+COOKIE_SECURE=true                 # TLS terminated upstream
+```
+The first account that signs up is also an admin. Pairing requires the other account to accept the
+request. Password resets are admin-mediated (`Settings -> Admin -> Set Password`).
+
+### Supabase (Optional)
+```env
 VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your_anon_key
 SUPABASE_SERVICE_ROLE_KEY=your_service_role_secret_key
 ```
-⚠️ **Never** expose `SUPABASE_SERVICE_ROLE_KEY` to the frontend — it's backend-only.
+⚠️ **Never** expose `SUPABASE_SERVICE_ROLE_KEY` to the frontend — it's backend-only, and never commit it.
+If your project ever used the old client-side emulator, treat any previously committed keys as leaked
+and rotate them (plus purge them from git history).
 
 ### Server Configuration
 ```env
@@ -220,7 +233,10 @@ GOOGLE_MAPS_PLATFORM_KEY=your_maps_platform_key
 
 ## 🗄️ Database Schema
 
-DuoConnect uses Supabase PostgreSQL with Row Level Security (RLS) enabled on all tables. Schema lives in `supabase/migrations/` — **20 migrations**, applied in filename order.
+The running app persists through the authenticated JSON store in `DATA_DIR` (see `src/server/store.ts`
+and `src/server/dataApi.ts`). The Supabase schema under `supabase/migrations/` remains supported for
+deployments that use Postgres directly; it is RLS-enabled and includes the security-hardening migration
+that must be applied last.
 
 ### Core Tables
 
@@ -353,11 +369,11 @@ ESLint is configured in `eslint.config.js`.
 
 ## 🚢 Deployment
 
-The production build is a **single combined binary** (`dist/server.cjs`) that serves both the API and the built frontend:
+The production build is a **single combined binary** (`build/server.cjs`) that serves both the API and the built frontend:
 
 ```bash
-npm run build   # vite build && esbuild server bundle → dist/server.cjs
-npm run start   # NODE_ENV=production node dist/server.cjs
+npm run build   # vite build → dist/, esbuild server bundle → build/server.cjs
+npm run start   # NODE_ENV=production node build/server.cjs
 ```
 
 Deployable to Railway, Render, Fly.io, a VPS, or any Node-capable container host (see `Dockerfile.server`).
@@ -373,6 +389,34 @@ Deployable to Railway, Render, Fly.io, a VPS, or any Node-capable container host
    - Allowed redirect URLs: `https://yourdomain.com/*`
    - Trusted origins for CORS: your frontend origin
 7. ✅ Enable SSL/HTTPS everywhere (mandatory for security)
+
+### Migrating an Existing Deployment
+
+Versions before the auth rewrite had no real accounts: the browser kept the
+"session", the server accepted every write, and data lived in
+`src/server/db_storage/*.json`. To move that data onto the hardened server:
+
+1. Stop the old service.
+2. Copy the tables into the new data directory (keep the file names):
+   `mkdir -p data && cp src/server/db_storage/*.json data/`
+   Do **not** copy `duo2.db*` or any `*.log`.
+3. Set `DATA_DIR`, `ADMIN_EMAIL`, `APP_ORIGIN` and `COOKIE_SECURE=true`, then
+   start the new build (`npm run build && npm run start`).
+4. Sign up once with `ADMIN_EMAIL`; that account becomes the admin.
+5. In **Settings → Admin → Registered Users**, legacy profiles are marked with an
+   amber key icon. Use it to create a login for each of them: the account is
+   attached to the existing profile and user id, so couples, messages, memories
+   and reactions stay attached. Hand each person their temporary password and ask
+   them to change it in Settings.
+
+CI: `ci/github-actions-security.yml` runs typecheck, build, tests, `npm audit`
+and gitleaks. It is parked outside `.github/` because pushing workflow files
+requires the `workflow` OAuth scope (`gh auth refresh -s workflow`, then move the
+file to `.github/workflows/security.yml`).
+
+Point the process manager at `build/server.cjs` (for example
+`ExecStart=/usr/bin/node build/server.cjs` with `WorkingDirectory=/path/to/app`).
+The old `dist/server.cjs` path no longer exists.
 
 ### Cloudflare Zero Trust Tunnel
 
@@ -399,16 +443,32 @@ docker-compose up -d
 
 ## 🔒 Security & Privacy
 
-- **Authentication**: Supabase Auth (email/password) with email confirmation
-- **Data Isolation**: Row Level Security (RLS) on all tables ensures users only see their couple's data
-- **Strict CSP**: Helmet-configured Content-Security-Policy (inline/eval only in dev for HMR)
-- **Rate Limiting**: External-API and DB-write endpoints (`/api/ai`, `/api/gifs`, POST `/api/db`) are rate-limited
-- **WebSocket-only Socket.IO**: No polling fallback; origins validated against an allowlist
-- **GIF URL Verification**: Server probes CDN URLs before returning them; verified/failed URLs are cached (TTL) so broken GIFs heal
-- **Encryption**: Client-side encryption available for sensitive app lock data
-- **Service Role Key**: Never exposed to frontend, backend-only
-- **App Lock**: Optional PIN protection (stored encrypted in localStorage)
-- **Private by Default**: No public content; all data scoped to paired couples
+- **Authentication**: first-party accounts on the app server — scrypt password hashes, httpOnly
+  `SameSite=Strict` session cookies, login/signup rate limiting, admin-mediated password resets
+- **Authorization**: every `/api/db/:table` read and write is scoped on the server to the caller's own
+  profile and couple; table names are allowlisted, unknown tables 404, cross-couple rows are rejected
+- **Sockets**: the Socket.IO handshake requires the same session cookie, and room membership is derived
+  from the session (clients cannot join another couple's room or spoof sender ids)
+- **Pairing**: two-sided — a request must be accepted by the other account; codes are crypto-random,
+  8 characters, and search is exact-match only
+- **Strict CSP**: Helmet-configured Content-Security-Policy (inline/eval only in dev for HMR), plus
+  `no-store` on API responses and a static-file denylist (`.map`, `.cjs`, dotfiles) so the server bundle
+  is never served
+- **Rate Limiting**: per-user buckets on `/api/ai`, `/api/gifs`, all `/api/db` reads/writes, auth
+  endpoints, pairing, and per-event socket budgets
+- **WebSocket-only Socket.IO**: no polling fallback; origins validated against an allowlist
+- **Data at rest**: the JSON store lives in `DATA_DIR` (default `./data`, git-ignored, `0600` files) —
+  runtime records are never committed or served as static files
+- **Supabase hardening**: `supabase/migrations/20260315000000_security_hardening.sql` removes the blanket
+  profile-read policy, makes `couple-media` private with couple-scoped object policies, pins
+  `search_path` on `SECURITY DEFINER` functions, revokes admin RPCs from `anon`/`authenticated`, and
+  blocks client writes to premium/Stripe columns
+- **Encryption**: optional client-side message encryption (per-couple random salt, PBKDF2-SHA-256 310k,
+  AES-256-GCM). It is a privacy layer on top of server-side access control, not a replacement for it
+- **App Lock**: optional device-local PIN (PBKDF2 210k + random salt, throttled attempts) or WebAuthn.
+  It is a screen lock, not an account boundary — the server session remains authoritative
+- **No world-readable data**: no public storage bucket, no unauthenticated data API, no client-supplied
+  couple ids trusted for access control
 
 Report security vulnerabilities via GitHub Security Advisories. See [SECURITY.md](SECURITY.md) for details.
 

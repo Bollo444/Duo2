@@ -3,337 +3,231 @@ import type { Database } from './types';
 import { io } from 'socket.io-client';
 
 // ============================================================================
-// DUOCONNECT OFFLINE-FIRST LOCAL DATABASE EMULATOR
-// This emulator replaces Supabase entirely and stores all data in localStorage.
-// It supports all standard CRUD operations, query builders, auth state, 
-// and custom broadcast events for local "real-time" features.
+// LOCAL CACHE + AUTHENTICATED SERVER API
+//
+// The UI reads from a localStorage cache so it stays responsive, but identity,
+// authorization and persistence are enforced by the server. The session cookie
+// is httpOnly; JavaScript only keeps a copy of the user identity for rendering.
 // ============================================================================
 
-// Helper to generate UUIDs
-const generateUUID = () => {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
-  });
-};
+const SESSION_KEY = 'mock_session';
+const USER_KEY = 'mock_user';
+const COUPLE_KEY = 'mock_couple';
 
-// Seed initial demo data if empty
-const initializeDemoData = () => {
-  if (localStorage.getItem('duoconnect_mock_seeded')) return;
-
-  const u1Id = 'user-alex-123';
-  const u2Id = 'user-sam-456';
-  const coupleId = 'couple-alex-sam-789';
-
-  const defaultProfiles = [
-    {
-      id: generateUUID(),
-      user_id: u1Id,
-      username: 'alex',
-      email: 'alex@duoconnect.app',
-      display_name: 'Alex',
-      avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      mood: 'happy',
-      couple_code: 'ALEX12',
-      is_paired: true,
-      onboarding_completed: true,
-      created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
-      updated_at: new Date().toISOString(),
-    },
-    {
-      id: generateUUID(),
-      user_id: u2Id,
-      username: 'sam',
-      email: 'sam@duoconnect.app',
-      display_name: 'Sam',
-      avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-      mood: 'excited',
-      couple_code: 'SAM345',
-      is_paired: true,
-      onboarding_completed: true,
-      created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
-      updated_at: new Date().toISOString(),
-    }
-  ];
-
-  const defaultCouples = [
-    {
-      id: coupleId,
-      user1_id: u1Id,
-      user2_id: u2Id,
-      anniversary_date: '2024-02-14',
-      next_visit_date: new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString().split('T')[0],
-      couple_icon: 'heart',
-      primary_color: '#ec4899',
-      secondary_color: '#8b5cf6',
-      font_choice: 'playfair',
-      is_premium: true,
-      created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString(),
-    }
-  ];
-
-  const defaultMessages = [
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      sender_id: u2Id,
-      content: 'Hey! Did you see the cute doodle I drew for you in the Drawing Duel?',
-      is_starred: true,
-      created_at: new Date(Date.now() - 3600 * 1000 * 2).toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      sender_id: u1Id,
-      content: 'Yes! It was so beautiful! It literally made my day ❤️',
-      is_starred: true,
-      created_at: new Date(Date.now() - 3600 * 1000 * 1.8).toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      sender_id: u1Id,
-      content: 'I also added the groceries to our Shared Checklist by the way.',
-      is_starred: false,
-      created_at: new Date(Date.now() - 3600 * 1000 * 1.5).toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      sender_id: u2Id,
-      content: 'Awesome, I am on it! I will grab them on my way back from work.',
-      is_starred: false,
-      created_at: new Date(Date.now() - 3600 * 1000 * 1.2).toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      sender_id: u1Id,
-      content: 'Love you so much!',
-      is_starred: false,
-      created_at: new Date(Date.now() - 300 * 1000).toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      sender_id: u2Id,
-      content: 'Love you too, always! 😘',
-      is_starred: false,
-      created_at: new Date(Date.now() - 60 * 1000).toISOString(),
-    }
-  ];
-
-  const defaultTodos = [
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      title: 'Pick up milk, eggs, and sourdough bread 🛒',
-      completed: false,
-      created_by: u1Id,
-      assigned_to: u2Id,
-      created_at: new Date().toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      title: 'Book a table at our favorite rooftop restaurant 🍽️',
-      completed: true,
-      completed_by: u1Id,
-      created_by: u2Id,
-      created_at: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      title: 'Plan our summer coastal getaway ✈️',
-      completed: false,
-      created_by: u1Id,
-      created_at: new Date(Date.now() - 4 * 24 * 3600 * 1000).toISOString(),
-    }
-  ];
-
-  const defaultCalendarEvents = [
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      created_by: u1Id,
-      title: 'Romantic Candlelit Dinner 🕯️',
-      description: 'Our regular Friday date night! Booking at La Bella Italia.',
-      event_date: new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString(),
-      end_date: new Date(Date.now() + 2 * 24 * 3600 * 1000 + 2 * 3600 * 1000).toISOString(),
-      event_type: 'date',
-      icon: '💑',
-      color: '#EC4899',
-      is_all_day: false,
-      is_completed: false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    },
-    {
-      id: generateUUID(),
-      couple_id: coupleId,
-      created_by: u2Id,
-      title: 'Sunday Scenic Mountain Hike ⛰️',
-      description: 'Packing some sandwiches and heading up to the peak trail.',
-      event_date: new Date(Date.now() + 4 * 24 * 3600 * 1000).toISOString(),
-      end_date: new Date(Date.now() + 4 * 24 * 3600 * 1000 + 4 * 3600 * 1000).toISOString(),
-      event_type: 'trip',
-      icon: '✈️',
-      color: '#8B5CF6',
-      is_all_day: false,
-      is_completed: false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }
-  ];
-
-  const defaultLoveMoments = [
-    {
-      id: 'lm-1',
-      couple_id: coupleId,
-      user_id: u1Id,
-      sender_name: 'Alex',
-      sender_avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      date: new Date().toISOString().split('T')[0],
-      category: 'Acts of Kindness',
-      title: 'Surprise Morning Coffee ☕',
-      description: 'Woke up early to make my favorite cinnamon latte and left a sweet sticky note on the counter.',
-      mood_emoji: '🥰',
-      likes: [u2Id],
-      partner_comment: 'You make the best coffee in the world! Loving this morning routine 💕',
-      created_at: new Date().toISOString(),
-    },
-    {
-      id: 'lm-2',
-      couple_id: coupleId,
-      user_id: u2Id,
-      sender_name: 'Sam',
-      sender_avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-      date: new Date(Date.now() - 86400000).toISOString().split('T')[0],
-      category: 'Quality Time',
-      title: 'Sunset Walk by the Lake 🌅',
-      description: 'Walked hand in hand along the pier as the sky turned pink and orange. No phones, just us talking about our future plans.',
-      mood_emoji: '🌟',
-      likes: [u1Id, u2Id],
-      partner_comment: 'One of my favorite evenings this month. Can’t wait for our weekend trip!',
-      created_at: new Date(Date.now() - 86400000).toISOString(),
-    },
-    {
-      id: 'lm-3',
-      couple_id: coupleId,
-      user_id: u1Id,
-      sender_name: 'Alex',
-      sender_avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      date: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0],
-      category: 'Laughter & Joy',
-      title: 'Kitchen Cooking Dance Party 🕺💃',
-      description: 'We burnt the garlic bread but laughed so hard trying to dance to 80s disco while plating pasta.',
-      mood_emoji: '😂',
-      likes: [u2Id],
-      partner_comment: 'Burnt bread tasted great anyway because of the vibes! 😂',
-      created_at: new Date(Date.now() - 2 * 86400000).toISOString(),
-    },
-    {
-      id: 'lm-4',
-      couple_id: coupleId,
-      user_id: u2Id,
-      sender_name: 'Sam',
-      sender_avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-      date: new Date(Date.now() - 3 * 86400000).toISOString().split('T')[0],
-      category: 'Appreciation',
-      title: 'Comforting Hug After Long Day 🫂',
-      description: 'Gave me a huge warm hug as soon as I walked through the door after an exhausting day at work. Instantly felt all the stress melt away.',
-      mood_emoji: '🌸',
-      likes: [u1Id],
-      partner_comment: 'Always here for you no matter how tough the day is ❤️',
-      created_at: new Date(Date.now() - 3 * 86400000).toISOString(),
-    }
-  ];
-
-  localStorage.setItem('mock_db_profiles', JSON.stringify(defaultProfiles));
-  localStorage.setItem('mock_db_couples', JSON.stringify(defaultCouples));
-  localStorage.setItem('mock_db_messages', JSON.stringify(defaultMessages));
-  localStorage.setItem('mock_db_todo_items', JSON.stringify(defaultTodos));
-  localStorage.setItem('mock_db_calendar_events', JSON.stringify(defaultCalendarEvents));
-  localStorage.setItem('mock_db_love_moments', JSON.stringify(defaultLoveMoments));
-  localStorage.setItem('duoconnect_mock_seeded', 'true');
-};
-
-// Auto-seed on load
-if (typeof window !== 'undefined') {
-  initializeDemoData();
+export interface SessionUser {
+  id: string;
+  email: string;
+  is_admin?: boolean;
+  couple_id?: string | null;
+  user_metadata?: { username?: string; display_name?: string };
 }
+
+export interface SessionPayload {
+  access_token: string;
+  expires_at?: string;
+  user: SessionUser;
+  profile?: any;
+  couple?: any;
+  partner_id?: string | null;
+}
+
+export function generateUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function getStoredSession(): SessionPayload | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.user?.id) return null;
+    // Sessions minted by the pre-cookie client have no server-side counterpart.
+    if (parsed.access_token && parsed.access_token !== 'cookie-session') {
+      clearLocalSession();
+      return null;
+    }
+    return { ...parsed, access_token: 'cookie-session' } as SessionPayload;
+  } catch {
+    return null;
+  }
+}
+
+function cacheSession(payload: SessionPayload): void {
+  const session = {
+    access_token: 'cookie-session',
+    expires_at: payload.expires_at,
+    user: payload.user,
+  };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  localStorage.setItem(USER_KEY, JSON.stringify(payload.user));
+  if (payload.couple) {
+    localStorage.setItem(COUPLE_KEY, JSON.stringify(payload.couple));
+    localStorage.setItem('mock_db_couples', JSON.stringify([payload.couple]));
+  } else {
+    localStorage.removeItem(COUPLE_KEY);
+  }
+  if (payload.profile) {
+    localStorage.setItem('mock_db_profiles', JSON.stringify([payload.profile]));
+  }
+  // The socket may have been rejected before sign-in; reconnect now that the
+  // session cookie exists.
+  try {
+    globalSocket.connect();
+  } catch {
+    /* socket not initialised yet */
+  }
+}
+
+export function clearLocalSession(): void {
+  // Drop identity and cached personal data so a shared device cannot read the
+  // previous account's messages from localStorage after logout.
+  for (const key of [
+    SESSION_KEY,
+    USER_KEY,
+    COUPLE_KEY,
+    'mock_db_profiles',
+    'mock_db_couples',
+    'mock_db_messages',
+    'mock_db_todo_items',
+    'mock_db_todo_lists',
+    'mock_db_calendar_events',
+    'mock_db_love_moments',
+    'mock_db_nudges',
+    'mock_db_message_reactions',
+    'mock_db_scheduled_messages',
+    'mock_db_location_shares',
+    'mock_db_push_subscriptions',
+    'mock_db_webrtc_signals',
+    'mock_db_daily_questions',
+    'mock_db_couple_daily_questions',
+    'mock_db_trivia_games',
+    'mock_db_stories',
+    'mock_db_turns',
+    'mock_passwords',
+    'mock_reset_tokens',
+  ]) {
+    localStorage.removeItem(key);
+  }
+}
+
+export interface ApiResult<T = any> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+}
+
+async function apiRequest<T = any>(path: string, init: RequestInit = {}): Promise<ApiResult<T>> {
+  try {
+    const response = await fetch(path, {
+      ...init,
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+        'X-Requested-With': 'XMLHttpRequest',
+        ...(init.headers || {}),
+      },
+    });
+    let data: any = null;
+    const text = await response.text();
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = null;
+      }
+    }
+    return { ok: response.ok, status: response.status, data: data as T };
+  } catch (err) {
+    console.warn(`API request failed: ${path}`, err);
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+export { apiRequest };
 
 // ----------------------------------------------------------------------------
 // SERVER PERSISTENCE SYNC HELPERS
 // ----------------------------------------------------------------------------
-async function fetchTableFromServer(table: string): Promise<any[]> {
-  try {
-    const res = await fetch(`/api/db/${table}`);
-    if (res.ok) {
-      const result = await res.json();
-      if (result && result.not_found) {
-        // Server doesn't have it yet! Let's push our current local storage data to seed the server.
-        const currentLocalData = JSON.parse(localStorage.getItem(`mock_db_${table}`) || '[]');
-        await pushTableToServer(table, currentLocalData);
-        return currentLocalData;
-      } else if (result && Array.isArray(result.data)) {
-        const localDataRaw = localStorage.getItem(`mock_db_${table}`);
-        const localData: any[] = localDataRaw ? JSON.parse(localDataRaw) : [];
-        const serverData: any[] = result.data;
+let unauthorizedHandler: (() => void) | null = null;
 
-        // Smart 2-way merge: combine server items and local items by id or user_id
-        const mergedMap = new Map<string, any>();
-        serverData.forEach((item) => {
-          const key = item.id || item.user_id;
-          if (key) mergedMap.set(key, item);
-        });
-
-        let hasNewLocal = false;
-        localData.forEach((item) => {
-          const key = item.id || item.user_id;
-          if (key) {
-            if (!mergedMap.has(key)) {
-              mergedMap.set(key, item);
-              hasNewLocal = true;
-            } else {
-              const serverItem = mergedMap.get(key);
-              const localTime = new Date(item.updated_at || item.created_at || 0).getTime();
-              const serverTime = new Date(serverItem.updated_at || serverItem.created_at || 0).getTime();
-              if (localTime >= serverTime) {
-                mergedMap.set(key, item);
-              }
-            }
-          }
-        });
-
-        const mergedList = Array.from(mergedMap.values());
-        localStorage.setItem(`mock_db_${table}`, JSON.stringify(mergedList));
-
-        if (hasNewLocal || mergedList.length > serverData.length) {
-          await pushTableToServer(table, mergedList);
-        }
-
-        return mergedList;
-      }
-    }
-  } catch (e) {
-    console.warn(`Failed to fetch ${table} from server`, e);
-  }
-  const raw = localStorage.getItem(`mock_db_${table}`);
-  return raw ? JSON.parse(raw) : [];
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
 }
 
-async function pushTableToServer(table: string, data: any[]) {
-  try {
-    await fetch(`/api/db/${table}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data }),
-    });
-  } catch (e) {
-    console.warn(`Failed to push ${table} to server`, e);
+function mergeServerAndLocal(serverData: any[], localData: any[]) {
+  const map = new Map<string, any>();
+  for (const item of serverData) {
+    const key = item?.id || item?.user_id;
+    if (key) map.set(key, item);
+  }
+  let hasNewLocal = false;
+  for (const item of localData) {
+    const key = item?.id || item?.user_id;
+    if (!key) continue;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, item);
+      hasNewLocal = true;
+      continue;
+    }
+    const localTime = Date.parse(item.updated_at || item.created_at || 0);
+    const serverTime = Date.parse(existing.updated_at || existing.created_at || 0);
+    if (Number.isFinite(localTime) && localTime > serverTime) map.set(key, item);
+  }
+  return { rows: Array.from(map.values()), hasNewLocal };
+}
+
+async function fetchTableFromServer(table: string): Promise<any[]> {
+  const localRaw = localStorage.getItem(`mock_db_${table}`);
+  const localData: any[] = localRaw ? JSON.parse(localRaw) : [];
+
+  const res = await apiRequest(`/api/db/${table}`);
+  if (res.status === 401) {
+    // Not signed in (or session expired): the local cache is read-only. If we
+    // believed we had a session, drop it so the UI returns to sign-in.
+    if (getStoredSession()) unauthorizedHandler?.();
+    return localData;
+  }
+  if (!res.ok || !res.data || !Array.isArray((res.data as any).data)) {
+    return localData;
+  }
+
+  const serverData: any[] = (res.data as any).data;
+  const { rows, hasNewLocal } = mergeServerAndLocal(serverData, localData);
+  localStorage.setItem(`mock_db_${table}`, JSON.stringify(rows));
+
+  if (hasNewLocal) {
+    // Offline edits are uploaded as upserts only; deletion is explicit so a
+    // stale client can never erase rows it simply had not seen yet.
+    await pushTableToServer(table, rows);
+  }
+  return rows;
+}
+
+async function pushTableToServer(table: string, data: any[], deletedIds: string[] = []): Promise<void> {
+  const res = await apiRequest(`/api/db/${table}`, {
+    method: 'POST',
+    body: JSON.stringify({ data, deleted: deletedIds }),
+  });
+  if (res.status === 401) {
+    unauthorizedHandler?.();
+    return;
+  }
+  if (res.status === 403) {
+    console.warn(`Server rejected ${table} write (out of scope for this account)`);
+    return;
+  }
+  if (res.ok && res.data && Array.isArray((res.data as any).data)) {
+    localStorage.setItem(`mock_db_${table}`, JSON.stringify((res.data as any).data));
   }
 }
 
@@ -591,9 +485,13 @@ class MockQueryBuilder {
       }
       this.saveTableData(remaining);
 
-      // Push updated table to server
+      // Push the deletion explicitly; rows the client never saw are untouched.
       try {
-        await pushTableToServer(this.table, remaining);
+        await pushTableToServer(
+          this.table,
+          remaining,
+          deleted.map((item) => item.id).filter((id): id is string => typeof id === 'string'),
+        );
       } catch (e) {
         console.warn(`Failed to push delete to server for ${this.table}:`, e);
       }
@@ -630,17 +528,28 @@ export const globalSocket = io(socketUrl, {
   // Server is websocket-only (see app.ts Socket.IO config); matching it here
   // avoids the failed polling handshake noise (400s) on every connect.
   transports: ['websocket'],
+  withCredentials: true,
   autoConnect: true,
+});
+
+// The socket authenticates with the same httpOnly session cookie. If the server
+// rejects it, drop the cached identity so the UI returns to the sign-in screen.
+globalSocket.on('connect_error', (err: Error) => {
+  if (/unauthor/i.test(err?.message || '') && getStoredSession()) {
+    authClient.handleUnauthorized();
+  }
 });
 
 export function getCurrentCoupleId(): string | null {
   try {
-    const rawSession = localStorage.getItem('mock_session');
-    if (!rawSession) return null;
-    const session = JSON.parse(rawSession);
-    const userId = session?.user?.id;
-    if (!userId) return null;
+    const session = getStoredSession();
+    if (!session) return null;
+    if (session.user.couple_id) return session.user.couple_id;
 
+    const cachedCouple = JSON.parse(localStorage.getItem(COUPLE_KEY) || 'null');
+    if (cachedCouple?.id) return cachedCouple.id;
+
+    const userId = session.user.id;
     const couples = JSON.parse(localStorage.getItem('mock_db_couples') || '[]');
     const couple = couples.find((c: any) => c.user1_id === userId || c.user2_id === userId);
     return couple ? couple.id : null;
@@ -852,167 +761,123 @@ class MockStorage {
 }
 
 // ----------------------------------------------------------------------------
-// EMULATED AUTH CLIENT
+// SERVER-BACKED AUTH CLIENT
+// The httpOnly session cookie is the credential; nothing here is trusted by the
+// server, so a forged localStorage entry only breaks the forger's own UI.
 // ----------------------------------------------------------------------------
-class MockAuth {
+class ServerAuth {
   private listeners: Array<(event: string, session: any) => void> = [];
 
-  constructor() {
-    window.addEventListener('storage', (e) => {
-      if (e.key === 'mock_session') {
-        const session = e.newValue ? JSON.parse(e.newValue) : null;
-        this.trigger('SIGNED_IN', session);
-      }
-    });
+  private buildSession(payload: SessionPayload) {
+    return {
+      access_token: 'cookie-session',
+      expires_at: payload.expires_at,
+      user: payload.user,
+      profile: payload.profile,
+      couple: payload.couple,
+      partner_id: payload.partner_id ?? null,
+    };
+  }
+
+  private errorMessage(data: any, fallback: string): Error {
+    const message = typeof data?.error === 'string' ? data.error : fallback;
+    return new Error(message);
   }
 
   async signUp(options: { email: string; password?: string; options?: { data?: any } }) {
-    const cleanEmail = options.email.trim().toLowerCase();
-    const username = options.options?.data?.username || cleanEmail.split('@')[0];
-    const displayName = options.options?.data?.display_name || username;
-    const userId = generateUUID();
-
-    const profilesKey = 'mock_db_profiles';
-    const profiles = await fetchTableFromServer('profiles');
-    
-    if (profiles.some((p: any) => p.email?.toLowerCase() === cleanEmail)) {
-      return { error: new Error(`An account with the email address "${cleanEmail}" already exists. If an account was set up for you, please Sign In with your email and password instead.`) } as any;
+    const metadata = options.options?.data || {};
+    const res = await apiRequest('/api/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: options.email,
+        password: options.password,
+        username: metadata.username || String(options.email).split('@')[0],
+        display_name: metadata.display_name,
+      }),
+    });
+    if (!res.ok || !res.data) {
+      return { data: { user: null, session: null }, error: this.errorMessage(res.data, 'Sign up failed') } as any;
     }
-
-    if (username && profiles.some((p: any) => p.username?.toLowerCase() === username.toLowerCase())) {
-      return { error: new Error(`The username "@${username}" is already taken. Please choose a different username.`) } as any;
-    }
-
-    const newProfile = {
-      id: generateUUID(),
-      user_id: userId,
-      username,
-      email: cleanEmail,
-      display_name: displayName,
-      avatar_url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop',
-      mood: 'neutral',
-      couple_code: Math.floor(100000 + Math.random() * 900000).toString(),
-      is_paired: false,
-      onboarding_completed: false,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    profiles.push(newProfile);
-    localStorage.setItem(profilesKey, JSON.stringify(profiles));
-    await pushTableToServer('profiles', profiles);
-
-    const session = {
-      access_token: 'mock-session-' + generateUUID(),
-      user: {
-        id: userId,
-        email: cleanEmail,
-        user_metadata: options.options?.data || {},
-      },
-    };
-
-    localStorage.setItem('mock_session', JSON.stringify(session));
-    localStorage.setItem('mock_user', JSON.stringify(session.user));
-
+    const payload = res.data as unknown as SessionPayload;
+    cacheSession(payload);
+    const session = this.buildSession(payload);
     setTimeout(() => this.trigger('SIGNED_IN', session), 10);
-
     return { data: { user: session.user, session }, error: null } as any;
   }
 
   async signInWithPassword(options: { email: string; password?: string }) {
-    const cleanEmail = options.email.trim().toLowerCase();
-    const profilesKey = 'mock_db_profiles';
-    const profiles = await fetchTableFromServer('profiles');
-    let profile = profiles.find((p: any) => p.email?.toLowerCase() === cleanEmail);
-
-    if (!profile) {
-      // Auto-create profile on the fly to guarantee successful login for users!
-      const userId = generateUUID();
-      profile = {
-        id: generateUUID(),
-        user_id: userId,
-        username: cleanEmail.split('@')[0],
-        email: cleanEmail,
-        display_name: cleanEmail.split('@')[0],
-        avatar_url: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop',
-        mood: 'neutral',
-        couple_code: Math.floor(100000 + Math.random() * 900000).toString(),
-        is_paired: false,
-        onboarding_completed: false,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-      profiles.push(profile);
-      localStorage.setItem(profilesKey, JSON.stringify(profiles));
-      await pushTableToServer('profiles', profiles);
+    const res = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: options.email, password: options.password }),
+    });
+    if (!res.ok || !res.data) {
+      return { data: { user: null, session: null }, error: this.errorMessage(res.data, 'Sign in failed') } as any;
     }
-
-    const session = {
-      access_token: 'mock-session-' + generateUUID(),
-      user: {
-        id: profile.user_id,
-        email: profile.email,
-        user_metadata: {
-          username: profile.username,
-          display_name: profile.display_name,
-        },
-      },
-    };
-
-    localStorage.setItem('mock_session', JSON.stringify(session));
-    localStorage.setItem('mock_user', JSON.stringify(session.user));
-
+    const payload = res.data as unknown as SessionPayload;
+    cacheSession(payload);
+    const session = this.buildSession(payload);
     setTimeout(() => this.trigger('SIGNED_IN', session), 10);
-
     return { data: { user: session.user, session }, error: null } as any;
   }
 
-  async resetPasswordForEmail(email: string, options?: { redirectTo?: string }) {
-    const cleanEmail = email.trim().toLowerCase();
-    const profiles = await fetchTableFromServer('profiles');
-    const profile = profiles.find((p: any) => p.email?.toLowerCase() === cleanEmail);
-    if (!profile) {
-      return { error: new Error('No user account found with this email address.') } as any;
+  async resetPasswordForEmail(email: string) {
+    const res = await apiRequest('/api/auth/reset-request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) {
+      return { data: null, error: this.errorMessage(res.data, 'Could not submit the reset request') } as any;
     }
-    // Record reset token / request
-    const resetTokens = JSON.parse(localStorage.getItem('mock_reset_tokens') || '{}');
-    const token = Math.floor(100000 + Math.random() * 900000).toString();
-    resetTokens[cleanEmail] = { token, createdAt: new Date().toISOString() };
-    localStorage.setItem('mock_reset_tokens', JSON.stringify(resetTokens));
-
-    return { data: { message: 'Password reset code generated', code: token }, error: null } as any;
+    return { data: { message: (res.data as any)?.message ?? 'Request submitted' }, error: null } as any;
   }
 
-  async updateUser(attributes: { password?: string; data?: any }) {
-    const rawUser = localStorage.getItem('mock_user');
+  async updateUser(attributes: { password?: string; current_password?: string; data?: any }) {
+    const session = getStoredSession();
+    if (!session) return { data: { user: null }, error: new Error('Not signed in') } as any;
     if (attributes.password) {
-      const passwords = JSON.parse(localStorage.getItem('mock_passwords') || '{}');
-      if (rawUser) {
-        const userObj = JSON.parse(rawUser);
-        if (userObj.email) {
-          passwords[userObj.email.toLowerCase()] = attributes.password;
-          localStorage.setItem('mock_passwords', JSON.stringify(passwords));
-        }
+      if (!attributes.current_password) {
+        return {
+          data: { user: null },
+          error: new Error('Enter your current password to choose a new one.'),
+        } as any;
       }
+      const res = await apiRequest('/api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: attributes.current_password,
+          new_password: attributes.password,
+        }),
+      });
+      if (!res.ok) return { data: { user: null }, error: this.errorMessage(res.data, 'Password change failed') } as any;
     }
-    return { data: { user: rawUser ? JSON.parse(rawUser) : null }, error: null } as any;
+    return { data: { user: session.user }, error: null } as any;
   }
 
   async signOut() {
-    localStorage.removeItem('mock_session');
-    localStorage.removeItem('mock_user');
-    setTimeout(() => this.trigger('SIGNED_OUT', null), 10);
+    await apiRequest('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+    this.handleUnauthorized();
     return { error: null } as any;
+  }
+
+  handleUnauthorized(): void {
+    clearLocalSession();
+    try {
+      globalSocket.disconnect();
+    } catch {
+      /* socket may not be initialised yet */
+    }
+    setTimeout(() => this.trigger('SIGNED_OUT', null), 10);
   }
 
   onAuthStateChange(callback: (event: string, session: any) => void) {
     this.listeners.push(callback);
-    const session = this.getSessionSync();
-    setTimeout(() => callback(session ? 'SIGNED_IN' : 'SIGNED_OUT', session), 10);
+    const session = getStoredSession();
+    setTimeout(() => callback(session ? 'SIGNED_IN' : 'SIGNED_OUT', session ? this.buildSession(session) : null), 10);
     return {
       data: {
         subscription: {
           unsubscribe: () => {
-            this.listeners = this.listeners.filter(l => l !== callback);
+            this.listeners = this.listeners.filter((listener) => listener !== callback);
           },
         },
       },
@@ -1020,44 +885,59 @@ class MockAuth {
   }
 
   private getSessionSync() {
-    const raw = localStorage.getItem('mock_session');
-    if (raw) {
-      const session = JSON.parse(raw);
-      if (session?.user?.id === 'user-alex-123' || session?.user?.id === 'user-sam-456') {
-        localStorage.removeItem('mock_session');
-        localStorage.removeItem('mock_user');
-        return null;
-      }
-      return session;
+    return getStoredSession();
+  }
+
+  /** Ask the server whether the cookie is still valid and refresh cached identity. */
+  async refreshSession() {
+    const res = await apiRequest('/api/auth/session');
+    if (res.ok && res.data) {
+      const payload = res.data as unknown as SessionPayload;
+      cacheSession(payload);
+      const session = this.buildSession(payload);
+      this.trigger('SIGNED_IN', session);
+      return { data: { session }, error: null } as any;
     }
-    return null;
+    if (res.status === 401) {
+      clearLocalSession();
+      this.trigger('SIGNED_OUT', null);
+    }
+    return { data: { session: null }, error: null } as any;
   }
 
   async getSession() {
-    return { data: { session: this.getSessionSync() }, error: null } as any;
+    const stored = this.getSessionSync();
+    const res = await apiRequest('/api/auth/session');
+    if (res.ok && res.data) {
+      const payload = res.data as unknown as SessionPayload;
+      cacheSession(payload);
+      const session = this.buildSession(payload);
+      return { data: { session }, error: null } as any;
+    }
+    if (res.status === 401) {
+      // No valid cookie: never keep a cached identity around.
+      if (stored) clearLocalSession();
+      return { data: { session: null }, error: null } as any;
+    }
+    // Server unreachable — let the app render from cache (offline/PWA).
+    if (stored) return { data: { session: this.buildSession(stored) }, error: null } as any;
+    return { data: { session: null }, error: null } as any;
   }
 
   async getUser() {
-    const raw = localStorage.getItem('mock_user');
-    return { data: { user: raw ? JSON.parse(raw) : null }, error: null } as any;
-  }
-
-  private trigger(event: string, session: any) {
-    for (const listener of this.listeners) {
-      try {
-        listener(event, session);
-      } catch (e) {
-        console.error(e);
-      }
-    }
+    const session = this.getSessionSync();
+    return { data: { user: session?.user ?? null }, error: null } as any;
   }
 }
 
 // ----------------------------------------------------------------------------
 // EXPORT COMPATIBLE SUPABASE INTERFACE
 // ----------------------------------------------------------------------------
+export const authClient = new ServerAuth();
+setUnauthorizedHandler(() => authClient.handleUnauthorized());
+
 export const supabase = {
-  auth: new MockAuth(),
+  auth: authClient,
   storage: new MockStorage(),
 
   from(table: string) {
@@ -1076,16 +956,30 @@ export const supabase = {
 
   async rpc(name: string, args?: any) {
     if (name === 'search_partner') {
-      const profiles = await fetchTableFromServer('profiles');
-      const query = (args?.search_query || '').toLowerCase();
-      const matched = profiles.filter((p: any) => {
-        if (p.is_paired) return false;
-        const u = (p.username || '').toLowerCase();
-        const e = (p.email || '').toLowerCase();
-        const d = (p.display_name || '').toLowerCase();
-        return u.includes(query) || e.includes(query) || d.includes(query);
-      });
-      return { data: matched, error: null };
+      const query = String(args?.search_query || '').trim();
+      const res = await apiRequest(`/api/partner/search?q=${encodeURIComponent(query)}`);
+      if (!res.ok) {
+        return { data: null, error: new Error((res.data as any)?.error || 'Search failed') };
+      }
+      return { data: (res.data as any)?.results ?? [], error: null };
+    }
+
+    if (name === 'toggle_message_star') {
+      const messageId = args?.message_id ?? args?.messageId ?? args?.p_message_id;
+      if (typeof messageId !== 'string') {
+        return { data: null, error: new Error('message_id is required') };
+      }
+      const rows = await fetchTableFromServer('messages');
+      const target = rows.find((row: any) => row.id === messageId);
+      if (!target) return { data: null, error: new Error('Message not found') };
+      const next = rows.map((row: any) =>
+        row.id === messageId
+          ? { ...row, is_starred: !row.is_starred, updated_at: new Date().toISOString() }
+          : row,
+      );
+      localStorage.setItem('mock_db_messages', JSON.stringify(next));
+      await pushTableToServer('messages', next);
+      return { data: !target.is_starred, error: null };
     }
 
     if (name === 'get_or_assign_daily_question') {
@@ -1133,37 +1027,13 @@ export const supabase = {
     }
 
     if (name === 'unpair_users') {
-      const userRaw = localStorage.getItem('mock_user');
-      if (!userRaw) {
-        return { data: false, error: new Error('Not logged in') };
+      const res = await apiRequest('/api/pair/unpair', { method: 'POST', body: '{}' });
+      if (!res.ok) {
+        return { data: false, error: new Error((res.data as any)?.error || 'Unpair failed') };
       }
-      const userObj = JSON.parse(userRaw);
-      const userId = userObj.id;
-
-      const profiles = await fetchTableFromServer('profiles');
-      const couples = await fetchTableFromServer('couples');
-
-      const targetCouple = couples.find((c: any) => c.user1_id === userId || c.user2_id === userId);
-      if (!targetCouple) {
-        return { data: false, error: new Error('No couple connection found') };
-      }
-
-      const user1Id = targetCouple.user1_id;
-      const user2Id = targetCouple.user2_id;
-
-      const remainingCouples = couples.filter((c: any) => c.id !== targetCouple.id);
-      localStorage.setItem('mock_db_couples', JSON.stringify(remainingCouples));
-      await pushTableToServer('couples', remainingCouples);
-
-      const updatedProfiles = profiles.map((p: any) => {
-        if (p.user_id === user1Id || p.user_id === user2Id) {
-          return { ...p, is_paired: false, updated_at: new Date().toISOString() };
-        }
-        return p;
-      });
-      localStorage.setItem('mock_db_profiles', JSON.stringify(updatedProfiles));
-      await pushTableToServer('profiles', updatedProfiles);
-
+      localStorage.removeItem(COUPLE_KEY);
+      localStorage.setItem('mock_db_couples', JSON.stringify([]));
+      localStorage.setItem('mock_db_profiles', JSON.stringify([]));
       return { data: true, error: null };
     }
 

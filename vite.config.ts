@@ -34,52 +34,25 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         // Split heavy vendor libraries into separate chunks to avoid the
-        // single 1.7MB bundle and improve caching (Codex advisor hardening)
-        manualChunks: {
-          "vendor-react": ["react", "react-dom", "react-router-dom"],
-          "vendor-motion": ["framer-motion"],
-          "vendor-socket": ["socket.io-client"],
-          "vendor-supabase": ["@supabase/supabase-js"],
-          "vendor-charts": ["recharts"],
-          "vendor-maps": ["leaflet", "react-leaflet", "@vis.gl/react-google-maps"],
-          "vendor-ui": [
-            "lucide-react",
-            "sonner",
-            "cmdk",
-            "vaul",
-            "embla-carousel-react",
-            "date-fns",
-            "react-day-picker",
-          ],
-          "vendor-radix": [
-            "@radix-ui/react-accordion",
-            "@radix-ui/react-alert-dialog",
-            "@radix-ui/react-aspect-ratio",
-            "@radix-ui/react-avatar",
-            "@radix-ui/react-checkbox",
-            "@radix-ui/react-collapsible",
-            "@radix-ui/react-context-menu",
-            "@radix-ui/react-dialog",
-            "@radix-ui/react-dropdown-menu",
-            "@radix-ui/react-hover-card",
-            "@radix-ui/react-label",
-            "@radix-ui/react-menubar",
-            "@radix-ui/react-navigation-menu",
-            "@radix-ui/react-popover",
-            "@radix-ui/react-progress",
-            "@radix-ui/react-radio-group",
-            "@radix-ui/react-scroll-area",
-            "@radix-ui/react-select",
-            "@radix-ui/react-separator",
-            "@radix-ui/react-slider",
-            "@radix-ui/react-slot",
-            "@radix-ui/react-switch",
-            "@radix-ui/react-tabs",
-            "@radix-ui/react-toast",
-            "@radix-ui/react-toggle",
-            "@radix-ui/react-toggle-group",
-            "@radix-ui/react-tooltip",
-          ],
+        // single 1.7MB bundle and improve caching. Vite 8/rolldown requires a
+        // function here (object form is no longer supported).
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) {
+            return 'vendor-react';
+          }
+          if (id.includes('framer-motion')) return 'vendor-motion';
+          if (id.includes('socket.io-client') || id.includes('engine.io-client')) return 'vendor-socket';
+          if (id.includes('@supabase')) return 'vendor-supabase';
+          if (id.includes('recharts') || id.includes('d3-')) return 'vendor-charts';
+          if (id.includes('leaflet') || id.includes('react-leaflet') || id.includes('react-google-maps')) {
+            return 'vendor-maps';
+          }
+          if (id.includes('@radix-ui')) return 'vendor-radix';
+          if (/lucide-react|sonner|cmdk|vaul|embla-carousel|date-fns|react-day-picker/.test(id)) {
+            return 'vendor-ui';
+          }
+          return 'vendor';
         },
       },
     },

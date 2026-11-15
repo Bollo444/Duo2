@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
@@ -6,14 +6,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Logo } from '@/components/ui/Logo';
 import { TiltCard } from '@/components/ui/TiltCard';
-import { Heart, Mail, Lock, User, Loader2, KeyRound, ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { Heart, Mail, Lock, User, Loader2, ArrowLeft, CheckCircle2, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { motion } from 'framer-motion';
 
 const signUpSchema = z.object({
   email: z.string().email('Please enter a valid email'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
   username: z.string().min(3, 'Username must be at least 3 characters').max(20, 'Username must be less than 20 characters'),
 });
 
@@ -28,24 +28,11 @@ export function AuthForm() {
   const [resetSent, setResetSent] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
   const [username, setUsername] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const { signUp, signIn, resetPassword, updatePassword } = useAuth();
+  const { signUp, signIn, resetPassword } = useAuth();
   const navigate = useNavigate();
-
-  // Detect password recovery redirect from Supabase email link (#type=recovery or ?type=recovery or access_token)
-  useEffect(() => {
-    const hash = window.location.hash;
-    const search = window.location.search;
-    if (hash.includes('type=recovery') || search.includes('type=recovery') || hash.includes('access_token')) {
-      setIsForgotPassword(true);
-      setResetSent(true);
-      toast.info('Password recovery link verified! Please enter your new password below.');
-    }
-  }, []);
 
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,38 +47,10 @@ export function AuthForm() {
         toast.error(error.message);
       } else {
         setResetSent(true);
-        toast.success('Password reset instructions & code sent to your email!');
+        toast.success('Password reset request recorded.');
       }
     } catch (err) {
-      toast.error('Failed to send password reset request.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpdatePasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPassword || newPassword.length < 6) {
-      toast.error('New password must be at least 6 characters');
-      return;
-    }
-    setLoading(true);
-    try {
-      const { error } = await updatePassword(newPassword);
-      if (error) {
-        toast.error(error.message);
-      } else {
-        toast.success('Password updated successfully! Logging you in...');
-        const { error: signInErr } = await signIn(email, newPassword);
-        if (!signInErr) {
-          navigate('/');
-        } else {
-          setIsForgotPassword(false);
-          setResetSent(false);
-        }
-      }
-    } catch (err) {
-      toast.error('Failed to update password');
+      toast.error('Failed to submit password reset request.');
     } finally {
       setLoading(false);
     }
@@ -177,66 +136,27 @@ export function AuthForm() {
 
             {isForgotPassword ? (
               resetSent ? (
-                <form onSubmit={handleUpdatePasswordSubmit} className="space-y-5 animate-scale-in">
+                <div className="space-y-5 animate-scale-in">
                   <div className="bg-primary/10 border border-primary/20 rounded-xl p-4 text-center space-y-2">
                     <CheckCircle2 className="h-6 w-6 text-primary mx-auto" />
-                    <p className="text-xs text-foreground font-medium">
-                      Reset code sent to <span className="font-bold">{email}</span>
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Set your new password below to regain immediate access to your account.
+                    <p className="text-sm text-foreground font-medium">Reset request recorded</p>
+                    <p className="text-xs text-muted-foreground">
+                      For your protection, passwords are only reset by an account admin. Ask your partner (the
+                      account admin) to set a new password from Settings &rarr; Admin &rarr; Set Password, then sign in
+                      here with the new password.
                     </p>
                   </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="newPassword" className="text-foreground">New Password</Label>
-                    <div className="relative">
-                      <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                      <Input
-                        id="newPassword"
-                        type={showNewPassword ? 'text' : 'password'}
-                        placeholder="At least 6 characters"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        autoComplete="new-password"
-                        required
-                        className="pl-10 pr-10 bg-background/50 border-border focus:ring-primary"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewPassword((v) => !v)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                        aria-label={showNewPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-
                   <Button
-                    type="submit"
-                    disabled={loading || !newPassword}
-                    className="w-full gradient-romantic text-primary-foreground h-12 text-lg font-medium shadow-romantic hover:shadow-glow transition-all duration-300"
-                  >
-                    {loading ? (
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                    ) : (
-                      'Set New Password & Sign In'
-                    )}
-                  </Button>
-
-                  <button
                     type="button"
                     onClick={() => {
                       setIsForgotPassword(false);
                       setResetSent(false);
                     }}
-                    className="flex items-center justify-center gap-1.5 w-full text-muted-foreground hover:text-foreground text-xs pt-2"
+                    className="w-full gradient-romantic text-primary-foreground h-12 text-lg font-medium shadow-romantic hover:shadow-glow transition-all duration-300"
                   >
-                    <ArrowLeft className="h-3.5 w-3.5" />
                     Back to Sign In
-                  </button>
-                </form>
+                  </Button>
+                </div>
               ) : (
                 <form onSubmit={handleResetPasswordSubmit} className="space-y-5">
                   <div className="space-y-2">
