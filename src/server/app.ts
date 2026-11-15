@@ -15,6 +15,7 @@ import { AuthService, AuthContext, createAuthRouter, requireAuth, requireSameOri
 import { ALLOWED_TABLES, createDataRouter } from './dataApi';
 import { PeopleService, createPeopleRouter } from './people';
 import { store } from './store';
+import { PresenceService } from './presence';
 
 const distPath = process.env.DIST_DIR
   ? path.resolve(process.env.DIST_DIR)
@@ -26,6 +27,9 @@ export class App {
   public io: SocketIOServer;
   public auth: AuthService;
   public people: PeopleService;
+  public presence = new PresenceService();
+  /** userId -> socket room, so presence updates can be routed to the couple. */
+  private readonly presenceRooms = new Map<string, string>();
 
   constructor() {
     this.app = express();
@@ -237,6 +241,29 @@ export class App {
     });
 
     // API root
+    // Presence fallback: initial state for the chat header and clients whose
+    // websocket is unavailable.
+    this.app.get('/api/presence', requireAuth, rateLimit({ windowMs: 60_000, max: 120 }), async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const userId = req.auth!.user.id;
+        const couples = await store.read<{ user1_id: string; user2_id: string }>('couples');
+        const couple = couples.find((c) => c.user1_id === userId || c.user2_id === userId);
+        const partnerId = couple ? (couple.user1_id === userId ? couple.user2_id : couple.user1_id) : null;
+        const state = this.presence.state(partnerId);
+
+        let lastSeen = state.last_seen_at;
+        if (!lastSeen && partnerId) {
+          const profiles = await store.read<{ user_id: string; last_seen_at?: string }>('profiles');
+          lastSeen = profiles.find((p) => p.user_id === partnerId)?.last_seen_at ?? null;
+          this.presence.seedLastSeen(partnerId, lastSeen);
+        }
+
+        res.json({ partner_id: partnerId, online: state.online, last_seen_at: lastSeen });
+      } catch (err) {
+        next(err);
+      }
+    });
+
     this.app.get('/api', (req: Request, res: Response) => {
       res.json({
         message: 'DuoConnect API Server',
@@ -743,11 +770,6 @@ export class App {
       }
     });
 
-    // Unknown API routes are not SPA routes.
-    this.app.use('/api', (_req: Request, res: Response) => {
-      res.status(404).json({ error: 'Not found' });
-    });
-
     // AI Trivia Evaluate Route
     this.app.post('/api/ai/trivia-evaluate', async (req: Request, res: Response, next: NextFunction) => {
       try {
@@ -763,6 +785,12 @@ export class App {
       } catch (err) {
         next(err);
       }
+    });
+
+    // Unknown API routes are not SPA routes. Keep this last so every API route
+    // above stays reachable.
+    this.app.use('/api', (_req: Request, res: Response) => {
+      res.status(404).json({ error: 'Not found' });
     });
   }
 
@@ -815,11 +843,29 @@ export class App {
       }
     });
 
+    // Presence: online while at least one authenticated socket exists. Updates
+    // are pushed to the couple room and stored as last_seen_at on disconnect.
+    this.presence.onChange = (userId, state) => {
+      const room = this.presenceRooms.get(userId);
+      if (room) this.io.to(room).emit('presence:update', { user_id: userId, ...state });
+    };
+
     this.io.on('connection', (socket) => {
       const ctx = socket.data.auth as AuthContext;
       // Room membership is derived from the session; clients cannot choose it.
       const room = ctx.couple ? `couple:${ctx.couple.id}` : `user:${ctx.user.id}`;
       void socket.join(room);
+
+      const partnerId = ctx.couple
+        ? ctx.couple.user1_id === ctx.user.id
+          ? ctx.couple.user2_id
+          : ctx.couple.user1_id
+        : null;
+      if (ctx.couple) this.presenceRooms.set(ctx.user.id, room);
+      this.presence.connect(ctx.user.id, socket.id);
+      if (partnerId) {
+        socket.emit('presence:update', { user_id: partnerId, ...this.presence.state(partnerId) });
+      }
 
       logger.info(`Socket connected: ${socket.id}`, {
         metadata: { socketId: socket.id, room, userId: ctx.user.id },
@@ -986,6 +1032,14 @@ export class App {
 
       socket.on('disconnect', () => {
         logger.info(`Socket disconnected: ${socket.id}`);
+        this.presence.disconnect(ctx.user.id, socket.id, (userId, lastSeen) => {
+          void store.mutate('profiles', (rows) => ({
+            rows: rows.map((row: Record<string, any>) =>
+              row.user_id === userId ? { ...row, last_seen_at: lastSeen } : row,
+            ),
+            result: null,
+          }));
+        });
       });
     });
   }

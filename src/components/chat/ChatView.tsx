@@ -17,7 +17,7 @@ import { format, isToday, isYesterday, isSameDay } from 'date-fns';
 import { ScheduledMessages } from '@/components/scheduling';
 import { getTodaysQuestions, Question } from '@/components/questions/questionBank';
 import { DailyQuestion } from '@/components/questions';
-import { usePartnerStatus } from '@/hooks/usePartnerStatus';
+import { formatLastSeen, usePartnerStatus } from '@/hooks/usePartnerStatus';
 import { useSyncSetting } from '@/hooks/useSyncSetting';
 import { useSocket } from '@/hooks/useSocket';
 import { PopMeter } from './PopMeter';
@@ -190,7 +190,7 @@ export function ChatView() {
   const [dailyQuestionsData, setDailyQuestionsData] = useState<DailyQuestionData[]>([]);
   const [todaysQuestions, setTodaysQuestions] = useState<Question[]>([]);
   const [showDailyQuestionModal, setShowDailyQuestionModal] = useState(false);
-  const { isPartnerTyping, isPartnerRecording } = usePartnerStatus();
+  const { isPartnerTyping, isPartnerRecording, isPartnerOnline, lastSeenAt } = usePartnerStatus();
   const { syncEnabled } = useSyncSetting();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -476,8 +476,21 @@ export function ChatView() {
               {partner?.display_name || partner?.username || 'Partner'}
             </span>
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-              <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-green-500 animate-pulse' : 'bg-muted'}`} />
-              {isConnected ? 'connected' : 'offline'}
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isPartnerOnline ? 'bg-green-500 animate-pulse' : 'bg-muted-foreground/40'
+                }`}
+              />
+              {isPartnerOnline
+                ? 'online'
+                : lastSeenAt
+                  ? `last seen ${formatLastSeen(lastSeenAt)}`
+                  : 'offline'}
+              {!isConnected && (
+                <span className="ml-1 text-amber-500" title="Your connection dropped — reconnecting">
+                  • reconnecting
+                </span>
+              )}
             </span>
           </div>
         </div>

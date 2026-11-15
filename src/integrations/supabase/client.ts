@@ -706,20 +706,10 @@ class MockChannel {
     return this;
   }
 
-  presenceState() {
-    try {
-      const profiles = JSON.parse(localStorage.getItem('mock_db_profiles') || '[]');
-      const state: Record<string, any[]> = {};
-      profiles.forEach((p: any) => {
-        state[p.user_id] = [{ presence_ref: p.user_id, online: true }];
-      });
-      return state;
-    } catch {
-      return {
-        'user-alex-123': [{ presence_ref: 'user-alex-123', online: true }],
-        'user-sam-456': [{ presence_ref: 'user-sam-456', online: true }],
-      };
-    }
+  presenceState(): Record<string, any[]> {
+    // Presence is authoritative on the server (see /api/presence and the
+    // `presence:update` socket event); never invent local "online" entries.
+    return {};
   }
 }
 
