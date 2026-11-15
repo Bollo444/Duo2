@@ -130,6 +130,12 @@ describe('authenticated data API', () => {
 
     const couples = await alice.get('/api/db/couples');
     expect(couples.body.data).toHaveLength(1);
+
+    // Pairing finishes onboarding for both sides, so a refresh lands in the app
+    // instead of the onboarding success screen.
+    const profiles = await store.read<{ user_id: string; onboarding_completed: boolean }>('profiles');
+    expect(profiles.find((p) => p.user_id === aliceId)?.onboarding_completed).toBe(true);
+    expect(profiles.find((p) => p.user_id === bobId)?.onboarding_completed).toBe(true);
   });
 
   it('scopes couple data and pins ownership', async () => {

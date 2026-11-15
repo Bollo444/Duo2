@@ -61,7 +61,15 @@ export class PeopleService {
   private async setPairedFlags(userIds: string[], paired: boolean): Promise<void> {
     await this.store.mutate<ProfileRow[]>('profiles', (rows) => ({
       rows: (rows as ProfileRow[]).map((p) =>
-        userIds.includes(p.user_id) ? { ...p, is_paired: paired, updated_at: new Date().toISOString() } : p,
+        userIds.includes(p.user_id)
+          ? {
+              ...p,
+              is_paired: paired,
+              // Being paired means the onboarding flow has nothing left to ask.
+              onboarding_completed: paired ? true : p.onboarding_completed,
+              updated_at: new Date().toISOString(),
+            }
+          : p,
       ),
       result: [],
     }));

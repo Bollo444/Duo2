@@ -23,8 +23,9 @@ const Index = () => {
     return <AuthForm />;
   }
 
-  // Check if user has completed onboarding
-  if (profile && !profile.onboarding_completed) {
+  // Onboarding is only for accounts that are still unpaired. A paired account
+  // with a stale onboarding flag belongs in the app, not the wizard.
+  if (profile && !profile.onboarding_completed && !couple) {
     return <OnboardingFlow />;
   }
 
