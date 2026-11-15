@@ -18,7 +18,7 @@
     "docker:up": "docker-compose up -d",
     "docker:down": "docker-compose down",
     "docker:logs": "docker-compose logs -f",
-    "android:sync": "npm run build && cap copy android",
+    "android:sync": "npm run build && cap sync android",
     "android:apk": "cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
