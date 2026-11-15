@@ -21,6 +21,15 @@ const distPath = process.env.DIST_DIR
   ? path.resolve(process.env.DIST_DIR)
   : path.resolve(process.cwd(), 'dist');
 
+/** Commit this bundle was built from (see scripts/write-version.mjs). */
+const buildInfo: { sha: string; built_at: string | null } = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, 'version.json'), 'utf8'));
+  } catch {
+    return { sha: process.env.GIT_SHA || 'unknown', built_at: null };
+  }
+})();
+
 export class App {
   public app: Application;
   public httpServer: ReturnType<typeof createServer>;
@@ -237,6 +246,7 @@ export class App {
         status: 'healthy',
         timestamp: new Date().toISOString(),
         requestId: req.requestId,
+        version: buildInfo,
       });
     });
 
