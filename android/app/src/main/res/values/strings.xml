@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">DuoConnect</string>
+    <string name="title_activity_main">DuoConnect</string>
+    <string name="package_name">online.decouvertquatrieme.duo2</string>
+    <string name="custom_url_scheme">online.decouvertquatrieme.duo2</string>
+</resources>
