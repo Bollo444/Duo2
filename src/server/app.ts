@@ -149,25 +149,60 @@ export class App {
         next();
       });
 
-      // Serve the Vite-built frontend only.
-      this.app.use(express.static(distPath, {
+      // Serve only what the app actually ships. An allowlist (rather than
+      // express.static over the whole directory) keeps docs, package.json,
+      // lockfiles and scripts that sit next to the build out of the public site.
+      const rootFiles = new Set([
+        'index.html',
+        'favicon.ico',
+        'favicon.png',
+        'icon-192.png',
+        'icon-512.png',
+        'icon-maskable.png',
+        'icon.svg',
+        'manifest.json',
+        'robots.txt',
+        'sw.js',
+        'hero.gif',
+        'hero.png',
+        'placeholder.svg',
+        'suppress-install-prompt.js',
+      ]);
+
+      this.app.use('/assets', express.static(path.join(distPath, 'assets'), {
         index: false,
         dotfiles: 'deny',
-        maxAge: '1d',
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('.js') || filePath.endsWith('.css')) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
-        },
+        maxAge: '1y',
+        immutable: true,
       }));
 
-      // SPA fallback - serve index.html for non-API routes
+      this.app.get(/^\/[^/]+$/, (req: Request, res: Response, next: NextFunction) => {
+        const name = req.path.slice(1);
+        if (!rootFiles.has(name)) {
+          next();
+          return;
+        }
+        const noStore = name === 'index.html' || name === 'sw.js';
+        res.sendFile(path.join(distPath, name), {
+          headers: noStore
+            ? { 'Cache-Control': 'no-cache' }
+            : { 'Cache-Control': 'public, max-age=86400' },
+        });
+      });
+
+      // SPA fallback: only extension-less navigations get the app shell; a
+      // missing asset is a 404 rather than a page of HTML.
       this.app.get('*all', (req: Request, res: Response) => {
+        if (path.extname(req.path)) {
+          res.status(404).send('Not found');
+          return;
+        }
         const indexFile = path.join(distPath, 'index.html');
         if (!fs.existsSync(indexFile)) {
           res.status(404).send('Frontend build not found');
           return;
         }
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexFile);
       });
     } else {
