@@ -409,10 +409,8 @@ Versions before the auth rewrite had no real accounts: the browser kept the
    and reactions stay attached. Hand each person their temporary password and ask
    them to change it in Settings.
 
-CI: `ci/github-actions-security.yml` runs typecheck, build, tests, `npm audit`
-and gitleaks. It is parked outside `.github/` because pushing workflow files
-requires the `workflow` OAuth scope (`gh auth refresh -s workflow`, then move the
-file to `.github/workflows/security.yml`).
+CI: `.github/workflows/security.yml` runs typecheck, build, tests, `npm audit`
+and gitleaks on every push and pull request.
 
 Point the process manager at `build/server.cjs` (for example
 `ExecStart=/usr/bin/node build/server.cjs` with `WorkingDirectory=/path/to/app`).
