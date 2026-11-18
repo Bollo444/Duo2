@@ -38,9 +38,13 @@ const devFormat = printf(({ level, message, timestamp, requestId, service, metad
   return `${timestamp} ${level}: ${serviceStr}${requestIdStr}${message}${metadataStr}${stackStr}`;
 });
 
-// Create the logger instance
+// Create the logger instance. Production defaults to `warn`: info-level
+// request logging (one JSON line per request) made the journal the fastest
+// growing file on the box, and every malformed request cost ~1.5 KB of stack.
+// Set LOG_LEVEL=info explicitly if you want the full firehose back.
+const isProd = process.env.NODE_ENV === 'production';
 const logger = winston.createLogger({
-  level: process.env.LOG_LEVEL || 'info',
+  level: process.env.LOG_LEVEL || (isProd ? 'warn' : 'info'),
   format: combine(
     errors({ stack: true }),
     timestamp({ format: 'YYYY-MM-DD HH:mm:ss.SSS' }),
@@ -49,7 +53,7 @@ const logger = winston.createLogger({
   transports: [
     new winston.transports.Console({
       format: combine(
-        process.env.NODE_ENV === 'production' 
+        isProd
           ? jsonFormat 
           : combine(colorize(), devFormat)
       ),

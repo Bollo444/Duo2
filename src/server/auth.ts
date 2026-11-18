@@ -33,6 +33,8 @@ export interface SessionRecord {
   created_at: string;
   expires_at: string;
   last_seen_at: string;
+  /** Truncated user-agent at sign-in, for the device list. */
+  user_agent?: string;
 }
 
 export interface ProfileRow {
@@ -394,7 +396,7 @@ export class AuthService {
     return ok ? user : null;
   }
 
-  async createSession(userId: string): Promise<{ token: string; session: SessionRecord }> {
+  async createSession(userId: string, userAgent = ''): Promise<{ token: string; session: SessionRecord }> {
     const token = crypto.randomBytes(32).toString('base64url');
     const now = Date.now();
     const session: SessionRecord = {
@@ -403,6 +405,7 @@ export class AuthService {
       created_at: new Date(now).toISOString(),
       expires_at: new Date(now + SESSION_TTL_MS).toISOString(),
       last_seen_at: new Date(now).toISOString(),
+      user_agent: (userAgent || '').slice(0, 160) || undefined,
     };
     await this.store.mutate<SessionRecord[]>('_sessions', (rows) => {
       const live = (rows as SessionRecord[]).filter(
@@ -458,6 +461,40 @@ export class AuthService {
       rows: (rows as SessionRecord[]).filter((s) => s.token_hash !== tokenHash),
       result: [],
     }));
+  }
+
+  async listSessions(userId: string): Promise<SessionRecord[]> {
+    return (await this.store.read<SessionRecord>('_sessions')).filter((s) => s.user_id === userId);
+  }
+
+  /** Destroy one session owned by the user. Returns false when not found. */
+  async destroyUserSessionByHash(userId: string, tokenHash: string): Promise<boolean> {
+    let found = false;
+    await this.store.mutate<SessionRecord[]>('_sessions', (rows) => ({
+      rows: (rows as SessionRecord[]).filter((s) => {
+        if (s.user_id === userId && s.token_hash === tokenHash) {
+          found = true;
+          return false;
+        }
+        return true;
+      }),
+      result: [],
+    }));
+    return found;
+  }
+
+  /** Destroy all of the user's sessions except `keepHash`. */
+  async destroyOtherSessions(userId: string, keepHash?: string): Promise<number> {
+    let count = 0;
+    await this.store.mutate<SessionRecord[]>('_sessions', (rows) => ({
+      rows: (rows as SessionRecord[]).filter((s) => {
+        if (s.user_id !== userId || s.token_hash === keepHash) return true;
+        count += 1;
+        return false;
+      }),
+      result: [],
+    }));
+    return count;
   }
 
   async destroyUserSessions(userId: string, exceptToken?: string): Promise<void> {
@@ -629,6 +666,67 @@ function userKey(req: Request): string {
   return req.auth ? `user:${req.auth.user.id}` : `ip:${req.ip || req.socket.remoteAddress || 'unknown'}`;
 }
 
+/**
+ * Cloudflare Turnstile siteverify. Enforced only when TURNSTILE_SECRET_KEY is
+ * configured; without it the endpoint behaves exactly as before, so local dev
+ * and pre-key deployments keep working. When enforced, the check fails closed:
+ * a missing/invalid token, an action or hostname mismatch, or a siteverify
+ * outage all reject the request.
+ */
+export function verifyTurnstile(action: 'login' | 'signup') {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const secret = process.env.TURNSTILE_SECRET_KEY;
+    if (!secret) {
+      next();
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const token =
+      typeof body.turnstile_token === 'string'
+        ? body.turnstile_token
+        : typeof body['cf-turnstile-response'] === 'string'
+          ? (body['cf-turnstile-response'] as string)
+          : '';
+    const hostnames = new Set(
+      (process.env.TURNSTILE_HOSTNAMES || '')
+        .split(',')
+        .map((h) => h.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (!token || token.length > 2048 || hostnames.size === 0) {
+      res.status(403).json({ error: 'Please complete the bot check and try again.' });
+      return;
+    }
+    try {
+      const remoteip = req.get('cf-connecting-ip') || req.ip || undefined;
+      const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        signal: AbortSignal.timeout(10_000),
+        body: new URLSearchParams({ secret, response: token, ...(remoteip ? { remoteip } : {}) }),
+      });
+      if (!response.ok) throw new Error(`siteverify ${response.status}`);
+      const result = (await response.json()) as {
+        success?: boolean;
+        action?: string;
+        hostname?: string;
+      };
+      const ok =
+        result.success === true &&
+        result.action === action &&
+        hostnames.has((result.hostname || '').toLowerCase());
+      if (!ok) {
+        res.status(403).json({ error: 'Bot check failed. Please try again.' });
+        return;
+      }
+      next();
+    } catch (err) {
+      logger.warn(`Turnstile siteverify failed: ${(err as Error).message}`);
+      res.status(503).json({ error: 'Bot check unavailable. Please try again shortly.' });
+    }
+  };
+}
+
 export function createAuthRouter(auth: AuthService): Router {
   const router = Router();
   const loginLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20, key: (req) => `login:${req.ip}` });
@@ -636,7 +734,7 @@ export function createAuthRouter(auth: AuthService): Router {
   const resetLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, key: (req) => `reset:${req.ip}` });
   const authLimiter = rateLimit({ windowMs: 60_000, max: 60, key: userKey });
 
-  router.post('/signup', signupLimiter, async (req, res, next) => {
+  router.post('/signup', signupLimiter, verifyTurnstile('signup'), async (req, res, next) => {
     try {
       const email = normalizeEmail(req.body?.email);
       const password = validatePassword(req.body?.password);
@@ -663,7 +761,7 @@ export function createAuthRouter(auth: AuthService): Router {
         username,
         displayName: typeof req.body?.display_name === 'string' ? req.body.display_name : undefined,
       });
-      const { token, session } = await auth.createSession(user.id);
+      const { token, session } = await auth.createSession(user.id, req.headers['user-agent'] || '');
       setSessionCookie(res, token);
 
       const ctx = await auth.buildContext(user, session);
@@ -679,7 +777,7 @@ export function createAuthRouter(auth: AuthService): Router {
     }
   });
 
-  router.post('/login', loginLimiter, async (req, res, next) => {
+  router.post('/login', loginLimiter, verifyTurnstile('login'), async (req, res, next) => {
     try {
       const email = normalizeEmail(req.body?.email);
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -697,7 +795,7 @@ export function createAuthRouter(auth: AuthService): Router {
         return;
       }
       clearFailedLogins(email);
-      const { token, session } = await auth.createSession(user.id);
+      const { token, session } = await auth.createSession(user.id, req.headers['user-agent'] || '');
       setSessionCookie(res, token);
       const ctx = await auth.buildContext(user, session);
       res.json(auth.sessionPayload(ctx));
@@ -708,6 +806,63 @@ export function createAuthRouter(auth: AuthService): Router {
         res.status(429).json({ error: (err as Error).message });
         return;
       }
+      next(err);
+    }
+  });
+
+  /** Device list for the signed-in user. Ids are sha256 token hashes — not reversible. */
+  router.get('/sessions', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const currentHash = req.auth ? hashToken(String(req.auth.session.token_hash)) : null;
+      const cookies = parseCookies(req.headers.cookie);
+      const currentToken = cookies[SESSION_COOKIE];
+      const current = currentToken ? hashToken(currentToken) : null;
+      const now = Date.now();
+      const sessions = (await auth.listSessions(req.auth!.user.id))
+        .filter((s) => new Date(s.expires_at).getTime() > now)
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+        .map((s) => ({
+          id: s.token_hash,
+          created_at: s.created_at,
+          last_seen_at: s.last_seen_at,
+          expires_at: s.expires_at,
+          user_agent: s.user_agent ?? null,
+          current: s.token_hash === current,
+        }));
+      void currentHash;
+      res.json({ sessions });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /** Revoke one of the user's own sessions (device sign-out). */
+  router.delete('/sessions/:sessionId', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const hash = req.params.sessionId;
+      const destroyed = await auth.destroyUserSessionByHash(req.auth!.user.id, hash);
+      if (!destroyed) {
+        res.status(404).json({ error: 'Session not found' });
+        return;
+      }
+      disconnectUserSockets(req.app.locals.socketIO, req.auth!.user.id, hash);
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /** Revoke every session except the current one ("sign out everywhere"). */
+  router.delete('/sessions', requireAuth, authLimiter, async (req, res, next) => {
+    try {
+      const cookies = parseCookies(req.headers.cookie);
+      const current = cookies[SESSION_COOKIE];
+      const keep = current ? hashToken(current) : undefined;
+      const count = await auth.destroyOtherSessions(req.auth!.user.id, keep);
+      const io = req.app.locals.socketIO;
+      disconnectUserSockets(io, req.auth!.user.id, keep);
+      res.json({ ok: true, revoked: count });
+    } catch (err) {
       next(err);
     }
   });

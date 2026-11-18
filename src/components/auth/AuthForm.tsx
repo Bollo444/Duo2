@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { Heart, Mail, Lock, User, Loader2, ArrowLeft, CheckCircle2, Eye, EyeOff,
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { motion } from 'framer-motion';
+import { Turnstile, type TurnstileHandle } from './Turnstile';
 
 const signUpSchema = z.object({
   email: z.string().email('Please enter a valid email'),
@@ -33,6 +34,8 @@ export function AuthForm() {
   const [showPassword, setShowPassword] = useState(false);
   const { signUp, signIn, resetPassword } = useAuth();
   const navigate = useNavigate();
+  const turnstileRef = useRef<TurnstileHandle>(null);
+  const turnstileTokenRef = useRef<string>('');
 
   const handleResetPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,6 +59,13 @@ export function AuthForm() {
     }
   };
 
+  const turnstileAction = isSignUp ? 'signup' : 'login';
+
+  const resetTurnstile = () => {
+    turnstileTokenRef.current = '';
+    turnstileRef.current?.reset();
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -69,8 +79,9 @@ export function AuthForm() {
           return;
         }
 
-        const { error } = await signUp(email, password, username);
+        const { error } = await signUp(email, password, username, turnstileTokenRef.current);
         if (error) {
+          resetTurnstile();
           if (error.message.includes('already registered')) {
             toast.error('This email is already registered. Please sign in.');
           } else {
@@ -87,8 +98,9 @@ export function AuthForm() {
           return;
         }
 
-        const { error } = await signIn(email, password);
+        const { error } = await signIn(email, password, turnstileTokenRef.current);
         if (error) {
+          resetTurnstile();
           if (error.message.includes('Invalid login')) {
             toast.error('Invalid email or password');
           } else {
@@ -176,7 +188,13 @@ export function AuthForm() {
                     </div>
                   </div>
 
-                  <Button
+                                    <Turnstile
+                    key={turnstileAction}
+                    ref={turnstileRef}
+                    action={turnstileAction}
+                    onToken={(token) => { turnstileTokenRef.current = token; }}
+                  />
+<Button
                     type="submit"
                     disabled={loading || !email.trim()}
                     className="w-full gradient-romantic text-primary-foreground h-12 text-lg font-medium shadow-romantic hover:shadow-glow transition-all duration-300"

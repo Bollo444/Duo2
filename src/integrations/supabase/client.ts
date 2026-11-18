@@ -809,7 +809,7 @@ class ServerAuth {
     return new Error(message);
   }
 
-  async signUp(options: { email: string; password?: string; options?: { data?: any } }) {
+  async signUp(options: { email: string; password?: string; options?: { data?: any; turnstile_token?: string } }) {
     const metadata = options.options?.data || {};
     const res = await apiRequest('/api/auth/signup', {
       method: 'POST',
@@ -818,6 +818,7 @@ class ServerAuth {
         password: options.password,
         username: metadata.username || String(options.email).split('@')[0],
         display_name: metadata.display_name,
+        turnstile_token: options.options?.turnstile_token,
       }),
     });
     if (!res.ok || !res.data) {
@@ -830,10 +831,14 @@ class ServerAuth {
     return { data: { user: session.user, session }, error: null } as any;
   }
 
-  async signInWithPassword(options: { email: string; password?: string }) {
+  async signInWithPassword(options: { email: string; password?: string; turnstile_token?: string }) {
     const res = await apiRequest('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email: options.email, password: options.password }),
+      body: JSON.stringify({
+        email: options.email,
+        password: options.password,
+        turnstile_token: options.turnstile_token,
+      }),
     });
     if (!res.ok || !res.data) {
       return { data: { user: null, session: null }, error: this.errorMessage(res.data, 'Sign in failed') } as any;

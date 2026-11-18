@@ -237,7 +237,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => subscription.unsubscribe();
   }, []);
 
-  const signUp = async (email: string, password: string, username: string) => {
+  const signUp = async (email: string, password: string, username: string, turnstileToken = '') => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanUsername = username.trim().toLowerCase();
 
@@ -251,17 +251,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           username: cleanUsername,
           display_name: cleanUsername,
         },
+        turnstile_token: turnstileToken,
       },
     });
 
     return { error: error ?? null };
   };
 
-  const signIn = async (email: string, password: string) => {
+  const signIn = async (email: string, password: string, turnstileToken = '') => {
     const { error } = await supabase.auth.signInWithPassword({
       email,
       password,
-    });
+      turnstile_token: turnstileToken,
+    } as never);
     return { error };
   };
 

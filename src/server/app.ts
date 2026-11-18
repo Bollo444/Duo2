@@ -74,8 +74,8 @@ export class App {
         directives: {
           defaultSrc: ["'self'"],
           scriptSrc: isProd
-            ? ["'self'", 'https://maps.googleapis.com', 'https://maps.gstatic.com']
-            : ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://maps.googleapis.com', 'https://maps.gstatic.com'],
+            ? ["'self'", 'https://maps.googleapis.com', 'https://maps.gstatic.com', 'https://challenges.cloudflare.com']
+            : ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://maps.googleapis.com', 'https://maps.gstatic.com', 'https://challenges.cloudflare.com'],
           styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
           fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
@@ -88,7 +88,7 @@ export class App {
           ],
           mediaSrc: ["'self'", 'blob:', 'data:', 'https:'],
           workerSrc: ["'self'", 'blob:'],
-          frameSrc: ["'self'"],
+          frameSrc: ["'self'", 'https://challenges.cloudflare.com'],
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
           formAction: ["'self'"],
@@ -256,6 +256,41 @@ export class App {
     // Expensive/external endpoints require a session and are rate limited per user.
     this.app.use('/api/ai', requireAuth, rateLimit({ windowMs: 60_000, max: 30, name: 'ai' }));
     this.app.use('/api/gifs', requireAuth, rateLimit({ windowMs: 60_000, max: 60, name: 'gifs' }));
+
+    // Daily per-user AI budget, so one account cannot burn provider credits
+    // all day (resets at UTC midnight; in-memory, so a restart is a fresh day).
+    const aiDaily = new Map<string, { day: string; count: number }>();
+    const AI_DAILY_LIMIT = 200;
+    this.app.use('/api/ai', (req: Request, res: Response, next: NextFunction) => {
+      const day = new Date().toISOString().slice(0, 10);
+      const entry = aiDaily.get(req.auth!.user.id);
+      if (!entry || entry.day !== day) {
+        aiDaily.set(req.auth!.user.id, { day, count: 1 });
+        return next();
+      }
+      entry.count += 1;
+      if (entry.count > AI_DAILY_LIMIT) {
+        res.setHeader('Retry-After', String(3600));
+        res.status(429).json({ error: 'Daily AI limit reached. Try again tomorrow.' });
+        return;
+      }
+      next();
+    });
+
+    /** Bounds client-controlled AI input: length caps, no silent type junk. */
+    const readAiPrompt = (value: unknown, max = 2048): string | null =>
+      typeof value === 'string' && value.trim().length > 0 && value.length <= max ? value : null;
+
+    // Security contact policy for good-faith researchers.
+    this.app.get('/.well-known/security.txt', (_req: Request, res: Response) => {
+      const file = path.join(distPath, '.well-known', 'security.txt');
+      if (fs.existsSync(file)) {
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.send(fs.readFileSync(file, 'utf8'));
+        return;
+      }
+      res.status(404).send('Not found');
+    });
 
     // Health check endpoint
     this.app.get('/health', (req: Request, res: Response) => {
@@ -767,9 +802,9 @@ export class App {
     // AI Grounded Ask Route
     this.app.post('/api/ai/grounded-ask', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const { prompt } = req.body;
+        const prompt = readAiPrompt(req.body?.prompt);
         if (!prompt) {
-          res.status(400).json({ error: 'prompt is required' });
+          res.status(400).json({ error: 'prompt is required (max 2048 characters)' });
           return;
         }
 
@@ -784,14 +819,21 @@ export class App {
     // AI Trivia Generate Route
     this.app.post('/api/ai/trivia-generate', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const { category, type, count } = req.body;
+        const category = readAiPrompt(req.body?.category, 200);
+        const type = readAiPrompt(req.body?.type, 100);
+        const countRaw = Number(req.body?.count);
+        const count = Number.isFinite(countRaw) ? Math.min(Math.max(Math.floor(countRaw), 1), 50) : 5;
         if (!category || !type) {
           res.status(400).json({ error: 'category and type are required' });
           return;
         }
 
         const { generateAITriviaQuestions } = await import('./gemini');
-        const questions = await generateAITriviaQuestions(category, type, count || 5);
+        const questions = await generateAITriviaQuestions(
+          category,
+          type === 'open_ended' ? 'open_ended' : 'multiple_choice',
+          count,
+        );
         res.json({ questions });
       } catch (err) {
         next(err);
@@ -801,9 +843,11 @@ export class App {
     // AI Trivia Evaluate Route
     this.app.post('/api/ai/trivia-evaluate', async (req: Request, res: Response, next: NextFunction) => {
       try {
-        const { question, actualAnswer, guessAnswer } = req.body;
+        const question = readAiPrompt(req.body?.question, 2048);
+        const actualAnswer = readAiPrompt(req.body?.actualAnswer, 2048);
+        const guessAnswer = readAiPrompt(req.body?.guessAnswer, 2048);
         if (!question || !actualAnswer || !guessAnswer) {
-          res.status(400).json({ error: 'question, actualAnswer, and guessAnswer are required' });
+          res.status(400).json({ error: 'question, actualAnswer, and guessAnswer are required (max 2048 chars each)' });
           return;
         }
 
@@ -856,6 +900,10 @@ export class App {
 
     // Sockets authenticate with the same httpOnly session cookie as the API.
     this.app.locals.socketIO = this.io;
+    // Bound concurrent sockets per user (a logged-in account is otherwise
+    // able to open unlimited websocket connections).
+    const MAX_SOCKETS_PER_USER = 10;
+    const userSocketCount = new Map<string, number>();
     this.io.use(async (socket, next) => {
       try {
         const cookies = parseCookies(socket.handshake.headers.cookie);
@@ -864,7 +912,18 @@ export class App {
           next(new Error('Unauthorized'));
           return;
         }
+        const count = userSocketCount.get(ctx.user.id) ?? 0;
+        if (count >= MAX_SOCKETS_PER_USER) {
+          next(new Error('Too many connections'));
+          return;
+        }
+        userSocketCount.set(ctx.user.id, count + 1);
         socket.data.auth = ctx;
+        socket.on('disconnect', () => {
+          const c = userSocketCount.get(ctx.user.id) ?? 1;
+          if (c <= 1) userSocketCount.delete(ctx.user.id);
+          else userSocketCount.set(ctx.user.id, c - 1);
+        });
         next();
       } catch (err) {
         logger.warn(`Socket authentication failed: ${(err as Error).message}`);

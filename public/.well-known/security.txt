@@ -1,0 +1,5 @@
+Contact: mailto:ariel.m@decouvertquatrieme.online
+Expires: 2027-12-31T23:59:00.000Z
+Preferred-Languages: en
+Canonical: https://duo2.decouvertquatrieme.online/.well-known/security.txt
+Policy: This is a private couples app. Test only accounts you own or have written permission to test. Do not degrade service for other users.
