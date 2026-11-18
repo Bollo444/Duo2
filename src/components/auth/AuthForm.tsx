@@ -188,13 +188,7 @@ export function AuthForm() {
                     </div>
                   </div>
 
-                                    <Turnstile
-                    key={turnstileAction}
-                    ref={turnstileRef}
-                    action={turnstileAction}
-                    onToken={(token) => { turnstileTokenRef.current = token; }}
-                  />
-<Button
+                  <Button
                     type="submit"
                     disabled={loading || !email.trim()}
                     className="w-full gradient-romantic text-primary-foreground h-12 text-lg font-medium shadow-romantic hover:shadow-glow transition-all duration-300"
@@ -287,7 +281,13 @@ export function AuthForm() {
                   </div>
                 </div>
 
-                <Button
+                  <Turnstile
+                    key={turnstileAction}
+                    ref={turnstileRef}
+                    action={turnstileAction}
+                    onToken={(token) => { turnstileTokenRef.current = token; }}
+                  />
+<Button
                   type="submit"
                   disabled={loading}
                   className="w-full gradient-romantic text-primary-foreground h-12 text-lg font-medium shadow-romantic hover:shadow-glow transition-all duration-300 animate-shimmer"
