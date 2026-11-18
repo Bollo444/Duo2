@@ -81,7 +81,6 @@ export class App {
     }
     const nonce = randomBytes(16).toString('base64');
     let html = fs.readFileSync(indexFile, 'utf8');
-    html = html.replace(/<script(?![^>]*\bnonce=)/g, `nonce="${nonce}"><script`);
     // every <script ...> needs the nonce attribute INSIDE the tag
     html = html.replace(/<script(?![^>]*\bnonce=)([^>]*)>/g, `<script$1 nonce="${nonce}">`);
     const csp = [
