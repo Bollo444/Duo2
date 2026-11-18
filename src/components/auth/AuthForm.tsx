@@ -307,7 +307,7 @@ export function AuthForm() {
             className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground/80 mt-6"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-primary/70" />
-            Your private space stays private — encrypted messaging, app lock &amp; secure sign-in.
+            Your private space stays private — private key encryption (opt-in), app lock &amp; secure sign-in.
           </motion.p>
         </motion.div>
       </div>

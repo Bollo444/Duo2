@@ -567,34 +567,69 @@ globalSocket.on('connect', () => {
   }
 });
 
-// Sync real-time DB changes from other clients
+// Sync real-time DB changes from other clients.
+//
+// The relay is not trustworthy by itself: a malicious peer socket can emit
+// rows that were never persisted. Before applying anything we ask the server
+// for the authoritative state of exactly those row ids — rows the server does
+// not know are dropped, and relayed content is replaced with what the server
+// actually stores. The emitting client pushes to /api/db before it emits, so
+// the verification read cannot race the write.
 globalSocket.on('db-update', (payload: { table: string; type: string; data: any[] }) => {
   const { table, type, data } = payload;
   const key = `mock_db_${table}`;
   let currentData = JSON.parse(localStorage.getItem(key) || '[]');
 
-  if (type === 'INSERT') {
-    data.forEach(item => {
-      if (!currentData.some((x: any) => x.id === item.id)) {
-        currentData.push(item);
-      }
-    });
-  } else if (type === 'UPDATE') {
-    currentData = currentData.map((item: any) => {
-      const updatedItem = data.find((x: any) => x.id === item.id);
-      return updatedItem ? { ...item, ...updatedItem } : item;
-    });
-  } else if (type === 'DELETE') {
-    const deletedIds = data.map(item => item.id);
-    currentData = currentData.filter((item: any) => !deletedIds.includes(item.id));
+  const apply = (rows: any[]) => {
+    if (type === 'INSERT') {
+      rows.forEach(item => {
+        if (!currentData.some((x: any) => x.id === item.id)) {
+          currentData.push(item);
+        }
+      });
+    } else if (type === 'UPDATE') {
+      currentData = currentData.map((item: any) => {
+        const updatedItem = rows.find((x: any) => x.id === item.id);
+        return updatedItem ? { ...item, ...updatedItem } : item;
+      });
+    } else if (type === 'DELETE') {
+      const deletedIds = rows.map(item => item.id);
+      currentData = currentData.filter((item: any) => !deletedIds.includes(item.id));
+    }
+
+    localStorage.setItem(key, JSON.stringify(currentData));
+
+    // Dispatch local event to trigger Supabase subscriptions
+    window.dispatchEvent(new CustomEvent('mock_db_update_event', {
+      detail: { type, table, data: rows }
+    }));
+  };
+
+  const ids = Array.from(
+    new Set(data.map((item: any) => item?.id).filter((v: unknown): v is string => typeof v === 'string')),
+  ).slice(0, 200);
+
+  if (ids.length === 0) {
+    apply([]);
+    return;
   }
 
-  localStorage.setItem(key, JSON.stringify(currentData));
-
-  // Dispatch local event to trigger Supabase subscriptions
-  window.dispatchEvent(new CustomEvent('mock_db_update_event', {
-    detail: { type, table, data }
-  }));
+  fetch(`/api/db/${encodeURIComponent(table)}?ids=${encodeURIComponent(ids.join(','))}`, {
+    credentials: 'same-origin',
+  })
+    .then(res => (res.ok ? res.json() : null))
+    .then((body: { data?: any[] } | null) => {
+      const serverRows = body?.data ?? [];
+      const serverById = new Map<string, any>(serverRows.map((row: any) => [row.id, row]));
+      if (type === 'DELETE') {
+        // Only drop ids the server confirms are actually gone.
+        apply(data.filter((item: any) => !serverById.has(item.id)));
+      } else {
+        // Substitute server truth; conjured rows disappear here.
+        apply(data.filter((item: any) => serverById.has(item.id)).map((item: any) => serverById.get(item.id)));
+      }
+    })
+    .catch(() => apply(data)); // offline: keep the optimistic behaviour
 });
 
 // Receive custom real-time broadcasts

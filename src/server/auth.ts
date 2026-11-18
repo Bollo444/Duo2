@@ -75,9 +75,115 @@ declare global {
   }
 }
 
+/** Memoized hash used to equalize login timing for unknown accounts. */
+let timingEqualizer: Promise<string> | null = null;
+function timingEqualizerHash(): Promise<string> {
+  timingEqualizer ??= hashPassword('timing-equalizer');
+  return timingEqualizer;
+}
+
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
 const USERNAME_RE = /^[a-zA-Z0-9._-]{3,32}$/;
 const COUPLE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+/** Common/weak passwords that must never be accepted. */
+const WEAK_PASSWORDS = new Set([
+  'password', 'password1', 'password12', 'password123', 'passw0rd', 'passw0rd1', 'p@ssw0rd',
+  '12345678', '123456789', '1234567890', '12341234', '12344321', '11223344',
+  '11111111', '00000000', '12121212', '14725836', '98765432', '87654321',
+  'qwerty123', 'qwertyuiop', '1q2w3e4r', '1qaz2wsx', 'qazwsxedc', 'asdf1234', 'asdfghjk',
+  'zxcvbnm1', 'abc12345', 'abcd1234', 'abcdefgh', 'iloveyou', 'iloveyou1', 'letmein',
+  'letmein1', 'trustno1', 'sunshine', 'sunshine1', 'princess1', 'football1', 'baseball1',
+  'dragon123', 'monkey123', 'welcome1', 'admin123', 'admin1234', 'whatever1', 'chicken1',
+]);
+
+export function validatePassword(password: unknown): string | null {
+  if (typeof password !== 'string') return null;
+  if (password.length < 8 || password.length > 200) return null;
+  const lowered = password.toLowerCase();
+  if (WEAK_PASSWORDS.has(lowered)) return null;
+  // `aaaaaaaa`, `12345678`, a single repeated character
+  if (/^(.)\1+$/.test(lowered)) return null;
+  return password;
+}
+
+/**
+ * Per-account failed-login throttle. Keyed by email hash so one mailbox cannot
+ * be brute-forced at unlimited rate regardless of how many IPs rotate.
+ * 5 failures start a lockout that doubles with every further failure, capped
+ * at 24 h. Successful logins clear the counter.
+ */
+const ACCOUNT_LOCK_BASE_MS = 15 * 60_000;
+const ACCOUNT_LOCK_MAX_MS = 24 * 60 * 60_000;
+const ACCOUNT_LOCK_THRESHOLD = 5;
+const accountFails = new Map<string, { count: number; lockUntil: number }>();
+
+function accountKey(email: string): string {
+  return crypto.createHash('sha256').update(email).digest('hex').slice(0, 24);
+}
+
+function assertAccountNotLocked(email: string): void {
+  const entry = accountFails.get(accountKey(email));
+  if (!entry) return;
+  if (entry.lockUntil > Date.now()) {
+    const retry = Math.ceil((entry.lockUntil - Date.now()) / 1000);
+    throw Object.assign(new Error('Too many failed attempts. Try again later.'), {
+      statusCode: 429,
+      retryAfter: retry,
+    });
+  }
+}
+
+function registerFailedLogin(email: string): void {
+  if (accountFails.size > 50_000) {
+    const now = Date.now();
+    for (const [k, v] of accountFails) {
+      if (v.lockUntil <= now) accountFails.delete(k);
+    }
+  }
+  const key = accountKey(email);
+  const entry = accountFails.get(key) ?? { count: 0, lockUntil: 0 };
+  entry.count += 1;
+  if (entry.count >= ACCOUNT_LOCK_THRESHOLD) {
+    const overshoot = entry.count - ACCOUNT_LOCK_THRESHOLD;
+    entry.lockUntil = Date.now() + Math.min(ACCOUNT_LOCK_BASE_MS * 2 ** overshoot, ACCOUNT_LOCK_MAX_MS);
+  }
+  accountFails.set(key, entry);
+}
+
+function clearFailedLogins(email: string): void {
+  accountFails.delete(accountKey(email));
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of accountFails) {
+    if (entry.lockUntil <= now) accountFails.delete(key);
+  }
+}, 60_000).unref();
+
+/**
+ * Disconnect every live socket belonging to a user whose session was just
+ * destroyed (logout, password rotation, admin reset, account deletion).
+ */
+interface RevocableSocket {
+  data?: { auth?: { user?: { id?: string }; session?: { token_hash?: string } } };
+  disconnect: (close: boolean) => void;
+}
+
+export function disconnectUserSockets(
+  io: { of: (nsp: string) => { sockets: Map<string, RevocableSocket> } } | undefined | null,
+  userId: string,
+  exceptTokenHash?: string,
+): void {
+  if (!io) return;
+  for (const socket of io.of('/').sockets.values()) {
+    const auth = socket.data?.auth;
+    if (auth?.user?.id === userId && auth?.session?.token_hash !== exceptTokenHash) {
+      socket.disconnect(true);
+    }
+  }
+}
 
 export function normalizeEmail(email: unknown): string | null {
   if (typeof email !== 'string') return null;
@@ -89,12 +195,6 @@ export function normalizeUsername(username: unknown): string | null {
   if (typeof username !== 'string') return null;
   const value = username.trim().toLowerCase();
   return USERNAME_RE.test(value) ? value : null;
-}
-
-export function validatePassword(password: unknown): string | null {
-  if (typeof password !== 'string') return null;
-  if (password.length < 8 || password.length > 200) return null;
-  return password;
 }
 
 export function generateCoupleCode(length = 8): string {
@@ -227,7 +327,8 @@ export class AuthService {
       username: input.username,
       password_hash: passwordHash,
       couple_code: coupleCode,
-      is_admin: input.isAdmin ?? (this.adminEmail === input.email || (await this.userCount()) === 0),
+      // Admin only via the configured admin email — never by being first.
+      is_admin: input.isAdmin ?? this.adminEmail === input.email,
       created_at: now,
     };
 
@@ -280,15 +381,13 @@ export class AuthService {
     return user;
   }
 
-  private async userCount(): Promise<number> {
-    return (await this.store.read('_users')).length;
-  }
-
   async authenticate(email: string, password: string): Promise<UserRecord | null> {
     const user = await this.findUserByEmail(email);
     if (!user) {
       // Equalize timing so unknown emails are not trivially distinguishable.
-      await verifyPassword(password, await hashPassword('timing-equalizer'));
+      // The dummy hash is memoized: hashing fresh text cost two scrypts and
+      // made "email exists" measurable (51 ms vs 105 ms).
+      await verifyPassword(password, await timingEqualizerHash());
       return null;
     }
     const ok = await verifyPassword(password, user.password_hash);
@@ -533,7 +632,7 @@ function userKey(req: Request): string {
 export function createAuthRouter(auth: AuthService): Router {
   const router = Router();
   const loginLimiter = rateLimit({ windowMs: 15 * 60_000, max: 20, key: (req) => `login:${req.ip}` });
-  const signupLimiter = rateLimit({ windowMs: 60 * 60_000, max: 10, key: (req) => `signup:${req.ip}` });
+  const signupLimiter = rateLimit({ windowMs: 60 * 60_000, max: 20, key: (req) => `signup:${req.ip}` });
   const resetLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, key: (req) => `reset:${req.ip}` });
   const authLimiter = rateLimit({ windowMs: 60_000, max: 60, key: userKey });
 
@@ -570,6 +669,12 @@ export function createAuthRouter(auth: AuthService): Router {
       const ctx = await auth.buildContext(user, session);
       res.status(201).json(auth.sessionPayload(ctx));
     } catch (err) {
+      const statusCode = (err as { statusCode?: number }).statusCode;
+      if (statusCode === 429) {
+        res.setHeader('Retry-After', String((err as { retryAfter?: number }).retryAfter ?? 900));
+        res.status(429).json({ error: (err as Error).message });
+        return;
+      }
       next(err);
     }
   });
@@ -582,16 +687,27 @@ export function createAuthRouter(auth: AuthService): Router {
         res.status(400).json({ error: 'Email and password are required.' });
         return;
       }
+      // Brute-force defence that survives IP rotation: the bucket follows the
+      // mailbox, not the address.
+      assertAccountNotLocked(email);
       const user = await auth.authenticate(email, password);
       if (!user) {
+        registerFailedLogin(email);
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }
+      clearFailedLogins(email);
       const { token, session } = await auth.createSession(user.id);
       setSessionCookie(res, token);
       const ctx = await auth.buildContext(user, session);
       res.json(auth.sessionPayload(ctx));
     } catch (err) {
+      const statusCode = (err as { statusCode?: number }).statusCode;
+      if (statusCode === 429) {
+        res.setHeader('Retry-After', String((err as { retryAfter?: number }).retryAfter ?? 900));
+        res.status(429).json({ error: (err as Error).message });
+        return;
+      }
       next(err);
     }
   });
@@ -600,7 +716,12 @@ export function createAuthRouter(auth: AuthService): Router {
     try {
       const cookies = parseCookies(req.headers.cookie);
       const token = cookies[SESSION_COOKIE];
-      if (token) await auth.destroySession(token);
+      if (token) {
+        await auth.destroySession(token);
+        // A destroyed session must not keep receiving couple events. No
+        // exception: every socket authenticated with this token goes down.
+        disconnectUserSockets(req.app.locals.socketIO, req.auth?.user.id ?? '');
+      }
       clearSessionCookie(res);
       res.json({ ok: true });
     } catch (err) {
@@ -635,6 +756,12 @@ export function createAuthRouter(auth: AuthService): Router {
       }
       const cookies = parseCookies(req.headers.cookie);
       await auth.destroyUserSessions(req.auth!.user.id, cookies[SESSION_COOKIE]);
+      // Kill the sockets of the sessions we just revoked.
+      disconnectUserSockets(
+        req.app.locals.socketIO,
+        req.auth!.user.id,
+        cookies[SESSION_COOKIE] ? hashToken(cookies[SESSION_COOKIE]) : undefined,
+      );
       res.json({ ok: true });
     } catch (err) {
       next(err);

@@ -99,6 +99,16 @@ export class App {
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }));
 
+    // Feature policy: mic/camera stay available to the app (voice messages,
+    // calls), everything sensitive is denied to embeds and third parties.
+    this.app.use((_req: Request, res: Response, _next: NextFunction) => {
+      res.setHeader(
+        'Permissions-Policy',
+        'camera=(self), microphone=(self), display-capture=(self), geolocation=(self), payment=(), usb=(), interest-cohort=()',
+      );
+      _next();
+    });
+
     // CORS
     this.app.use(cors({
       origin: process.env.CLIENT_URL || 'http://localhost:5173',
@@ -143,7 +153,15 @@ export class App {
       // is emitted to build/ (see package.json) and is not inside dist; this
       // blocklist is a second line of defence.
       this.app.use((req: Request, res: Response, next: NextFunction) => {
-        const lowered = decodeURIComponent(req.path).toLowerCase();
+        let lowered: string;
+        try {
+          lowered = decodeURIComponent(req.path).toLowerCase();
+        } catch {
+          // Malformed percent-encoding used to become a 500 with a full stack
+          // trace in the log — a cheap error/log-flood vector.
+          res.status(400).send('Bad request');
+          return;
+        }
         if (
           lowered.endsWith('.map') ||
           lowered.endsWith('.cjs') ||
@@ -236,8 +254,8 @@ export class App {
     this.app.use('/api', createPeopleRouter(this.auth, this.people));
 
     // Expensive/external endpoints require a session and are rate limited per user.
-    this.app.use('/api/ai', requireAuth, rateLimit({ windowMs: 60_000, max: 30 }));
-    this.app.use('/api/gifs', requireAuth, rateLimit({ windowMs: 60_000, max: 60 }));
+    this.app.use('/api/ai', requireAuth, rateLimit({ windowMs: 60_000, max: 30, name: 'ai' }));
+    this.app.use('/api/gifs', requireAuth, rateLimit({ windowMs: 60_000, max: 60, name: 'gifs' }));
 
     // Health check endpoint
     this.app.get('/health', (req: Request, res: Response) => {
@@ -253,7 +271,7 @@ export class App {
     // API root
     // Presence fallback: initial state for the chat header and clients whose
     // websocket is unavailable.
-    this.app.get('/api/presence', requireAuth, rateLimit({ windowMs: 60_000, max: 120 }), async (req: Request, res: Response, next: NextFunction) => {
+    this.app.get('/api/presence', requireAuth, rateLimit({ windowMs: 60_000, max: 120, name: 'presence' }), async (req: Request, res: Response, next: NextFunction) => {
       try {
         const userId = req.auth!.user.id;
         const couples = await store.read<{ user1_id: string; user2_id: string }>('couples');
@@ -837,6 +855,7 @@ export class App {
     });
 
     // Sockets authenticate with the same httpOnly session cookie as the API.
+    this.app.locals.socketIO = this.io;
     this.io.use(async (socket, next) => {
       try {
         const cookies = parseCookies(socket.handshake.headers.cookie);
@@ -911,6 +930,25 @@ export class App {
         if (!payload || !isString(payload.table) || !ALLOWED_TABLES.includes(payload.table)) return;
         if (payload.type !== 'INSERT' && payload.type !== 'UPDATE' && payload.type !== 'DELETE') return;
         if (!Array.isArray(payload.data) || payload.data.length > 200) return;
+        // Receiving clients apply relayed rows to their local cache, so never
+        // relay rows the emitting session cannot prove ownership of. Rows are
+        // also size-bounded so one socket cannot pump megabytes to its partner.
+        let bytes = 0;
+        for (const row of payload.data) {
+          if (!row || typeof row !== 'object') return;
+          const rec = row as Record<string, unknown>;
+          const owned =
+            payload.table === 'couples'
+              ? rec.id === ctx.couple?.id
+              : payload.table === 'profiles' || payload.table === 'push_subscriptions'
+                ? rec.user_id === ctx.user.id
+                : ctx.couple
+                  ? rec.couple_id === ctx.couple.id
+                  : rec.user_id === ctx.user.id;
+          if (!owned) return;
+          bytes += JSON.stringify(rec).length;
+          if (bytes > 256 * 1024) return;
+        }
         socket.to(room).emit('db-update', { table: payload.table, type: payload.type, data: payload.data });
       });
 

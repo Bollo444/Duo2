@@ -6,6 +6,7 @@ import {
   CoupleRow,
   ProfileRow,
   UserRecord,
+  disconnectUserSockets,
   requireAdmin,
   requireAuth,
   normalizeEmail,
@@ -112,20 +113,23 @@ export class PeopleService {
     return couple;
   }
 
-  async removeCouple(userId: string): Promise<boolean> {
+  async removeCouple(userId: string): Promise<CoupleRow | null> {
     const couple = await this.findCoupleForUser(userId);
-    if (!couple) return false;
+    if (!couple) return null;
     await this.store.mutate<CoupleRow[]>('couples', (rows) => ({
       rows: (rows as CoupleRow[]).filter((c) => c.id !== couple.id),
       result: [],
     }));
     await this.setPairedFlags([couple.user1_id, couple.user2_id], false);
-    // Signaling rows are ephemeral; never leave them behind for a stale couple.
-    await this.store.mutate('webrtc_signals', (rows) => ({
-      rows: (rows as Array<Record<string, unknown>>).filter((r) => r.couple_id !== couple.id),
-      result: undefined,
-    }));
-    return true;
+    // The couple's shared rows would otherwise be orphaned: visible to nobody,
+    // retained forever, and unreachable after a re-pair (new couple id).
+    for (const table of COUPLE_DATA_TABLES) {
+      await this.store.mutate(table, (rows) => ({
+        rows: (rows as Array<Record<string, unknown>>).filter((r) => r.couple_id !== couple.id),
+        result: undefined,
+      }));
+    }
+    return couple;
   }
 
   async createPairRequest(requesterId: string, input: { code?: string; userId?: string }): Promise<PairRequest> {
@@ -276,7 +280,6 @@ export class PeopleService {
         username: p.username,
         display_name: p.display_name,
         avatar_url: p.avatar_url,
-        couple_code: p.couple_code,
         is_paired: false,
       }));
   }
@@ -345,9 +348,9 @@ function publicUser(user: UserRecord, isAdmin: boolean) {
 export function createPeopleRouter(auth: AuthService, people: PeopleService): Router {
   const router = Router();
 
-  const requestLimiter = rateLimit({ windowMs: 60_000, max: 10 });
-  const searchLimiter = rateLimit({ windowMs: 60_000, max: 20 });
-  const adminLimiter = rateLimit({ windowMs: 60_000, max: 60 });
+  const requestLimiter = rateLimit({ windowMs: 60_000, max: 10, name: 'pair' });
+  const searchLimiter = rateLimit({ windowMs: 60_000, max: 20, name: 'search' });
+  const adminLimiter = rateLimit({ windowMs: 60_000, max: 60, name: 'admin' });
 
   router.post('/pair/requests', requireAuth, requestLimiter, async (req, res, next) => {
     try {
@@ -395,10 +398,17 @@ export function createPeopleRouter(auth: AuthService, people: PeopleService): Ro
 
   router.post('/pair/unpair', requireAuth, requestLimiter, async (req, res, next) => {
     try {
-      const ok = await people.removeCouple(req.auth!.user.id);
-      if (!ok) {
+      const couple = await people.removeCouple(req.auth!.user.id);
+      if (!couple) {
         res.status(404).json({ error: 'No couple connection found' });
         return;
+      }
+      // Both sockets still hold the old couple room; drop them so they
+      // reconnect with a fresh (post-unpair) session context.
+      const io = req.app.locals.socketIO;
+      if (io) {
+        disconnectUserSockets(io, couple.user1_id);
+        disconnectUserSockets(io, couple.user2_id);
       }
       res.json({ ok: true });
     } catch (err) {
@@ -514,6 +524,7 @@ export function createPeopleRouter(auth: AuthService, people: PeopleService): Ro
       }
       await auth.setPassword(user.id, password);
       await auth.resolveResetRequests(user.email);
+      disconnectUserSockets(req.app.locals.socketIO, user.id);
       res.json({ ok: true });
     } catch (err) {
       next(err);
@@ -532,8 +543,14 @@ export function createPeopleRouter(auth: AuthService, people: PeopleService): Ro
         return;
       }
       await people.deleteUserData(user.id);
+      const removedCouple = await people.findCoupleForUser(user.id);
       await people.deleteUser(user.id);
       await auth.resolveResetRequests(user.email);
+      disconnectUserSockets(req.app.locals.socketIO, user.id);
+      if (removedCouple) {
+        disconnectUserSockets(req.app.locals.socketIO,
+          removedCouple.user1_id === user.id ? removedCouple.user2_id : removedCouple.user1_id);
+      }
       res.json({ ok: true });
     } catch (err) {
       next(err);

@@ -23,6 +23,7 @@ let auth: AuthService;
 let people: PeopleService;
 
 async function buildApp() {
+  if (dataDir) await fs.rm(dataDir, { recursive: true, force: true });
   dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'duo2-test-'));
   store = new JsonStore(dataDir);
   await store.init();
@@ -168,10 +169,13 @@ describe('authenticated data API', () => {
     });
     expect(spoof.status).toBe(403);
 
+    const aliceProfileId = (await store.read<{ user_id: string; id: string }>('profiles')).find(
+      (profile) => profile.user_id === aliceId,
+    )!.id;
     const selfUpdate = await alice.post('/api/db/profiles').send({
       data: [
         {
-          id: 'p-alice',
+          id: aliceProfileId,
           user_id: aliceId,
           display_name: 'Alice',
           email: 'attacker-controlled@example.test',
@@ -184,6 +188,13 @@ describe('authenticated data API', () => {
     const row = selfUpdate.body.data.find((profile: { user_id: string }) => profile.user_id === aliceId);
     expect(row.email).toBe('alice@example.test');
     expect(row.couple_code).not.toBe('AAAAAAAA');
+
+    // A second profile row for the same account would pollute search and make
+    // lookups order-dependent; creating one is rejected.
+    const duplicate = await alice.post('/api/db/profiles').send({
+      data: [{ id: 'p-alice-dup', user_id: aliceId, display_name: 'Dup' }],
+    });
+    expect(duplicate.status).toBe(403);
   });
 
   it('ignores client attempts to grant premium', async () => {
@@ -309,5 +320,90 @@ describe('authenticated data API', () => {
 
     const refresh = await alice.get('/api/admin/overview');
     expect(refresh.body.profiles.find((p: { id: string }) => p.id === legacyProfileId).has_account).toBe(true);
+  });
+
+  it('filters reads by ids and bounds the write echo', async () => {
+    const coupleId = (await alice.get('/api/db/couples')).body.data[0].id;
+    const ids = ['q1', 'q2', 'q3'];
+    await alice.post('/api/db/messages').send({
+      data: ids.map((id) => ({ id, couple_id: coupleId, sender_id: aliceId, content: 'x' })),
+    });
+    const fetched = await alice.get('/api/db/messages?ids=q1,q3');
+    expect(fetched.status).toBe(200);
+    expect(fetched.body.data.map((r: { id: string }) => r.id).sort()).toEqual(['q1', 'q3']);
+    const limited = await alice.get('/api/db/messages?ids=q1,q2,q3&limit=1');
+    expect(limited.body.data).toHaveLength(1);
+  });
+
+  it('locks an account after repeated failed logins', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      const bad = await request(app).post('/api/auth/login').send({
+        email: 'bob@example.test',
+        password: `wrong-password-${i}`,
+      });
+      expect(bad.status).toBe(401);
+    }
+    // Even the correct password is refused while the lockout is active.
+    const correct = await request(app).post('/api/auth/login').send({
+      email: 'bob@example.test',
+      password: 'another long password',
+    });
+    expect(correct.status).toBe(429);
+    expect(correct.headers['retry-after']).toBeDefined();
+    // A different mailbox is unaffected.
+    const other = await request(app).post('/api/auth/login').send({
+      email: 'mallory-lock@example.test',
+      password: 'wrong password again',
+    });
+    expect(other.status).toBe(401);
+  });
+
+  it('rejects common and repeated-character passwords', async () => {
+    for (const password of ['12345678', 'aaaaaaaa', 'password1', 'qwerty123']) {
+      const res = await request(app).post('/api/auth/signup').send({
+        email: `deny.${password}@example.test`,
+        password,
+        username: `deny_${password}`.replace(/[^a-z0-9_]/g, '_').slice(0, 32),
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('purges couple data when the pair is undone', async () => {
+    const coupleId = (await alice.get('/api/db/couples')).body.data[0].id;
+    await alice.post('/api/db/messages').send({
+      data: [{ id: 'doomed', couple_id: coupleId, sender_id: aliceId, content: 'secret' }],
+    });
+    const before = await alice.get('/api/db/messages?ids=doomed');
+    expect(before.body.data).toHaveLength(1);
+
+    const unpair = await bob.post('/api/pair/unpair').send({});
+    expect(unpair.status).toBe(200);
+
+    const after = await alice.get('/api/db/messages?ids=doomed');
+    expect(after.body.data).toHaveLength(0);
+    const persisted = await store.read<{ id: string }>('messages');
+    expect(persisted.find((r) => r.id === 'doomed')).toBeUndefined();
+    expect(await people.findCoupleForUser(aliceId)).toBeUndefined();
+  });
+
+  it('does not make the first signup an admin when no admin email is configured', async () => {
+    delete process.env.ADMIN_EMAIL;
+    await buildApp();
+    try {
+      const res = await request(app).post('/api/auth/signup').send({
+        email: 'stranger@example.test',
+        password: 'stranger danger pass',
+        username: 'stranger',
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.user.is_admin).toBe(false);
+      const overview = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'stranger@example.test', password: 'stranger danger pass' });
+      expect(overview.status).toBe(200);
+    } finally {
+      process.env.ADMIN_EMAIL = 'alice@example.test';
+    }
   });
 });

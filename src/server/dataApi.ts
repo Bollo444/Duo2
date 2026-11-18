@@ -152,10 +152,14 @@ class Authorization {
     }
   }
 
-  async canWrite(table: string, row: Row, existing: Row | undefined): Promise<boolean> {
+  async canWrite(table: string, row: Row, existing: Row | undefined, allRows: Row[] = []): Promise<boolean> {
     const scope = TABLE_RULES[table];
     if (scope === 'profile') {
-      return row.user_id === this.userId;
+      if (row.user_id !== this.userId) return false;
+      // One profile row per account: creating a second row (new id, same user)
+      // would pollute search results and make lookups order-dependent.
+      if (!existing && allRows.some((r) => r !== row && r.user_id === this.userId)) return false;
+      return true;
     }
     if (scope === 'couple') {
       return this.coupleId !== null && row.id === this.coupleId;
@@ -234,8 +238,13 @@ class Authorization {
 
 export function createDataRouter(auth: AuthService, store: JsonStore = defaultStore): Router {
   const router = Router();
-  const readLimiter = rateLimit({ windowMs: 60_000, max: 600 });
-  const writeLimiter = rateLimit({ windowMs: 60_000, max: 180 });
+  const readLimiter = rateLimit({ windowMs: 60_000, max: 600, name: 'db-read' });
+  const writeLimiter = rateLimit({ windowMs: 60_000, max: 180, name: 'db-write' });
+
+  /** Per-couple (or per-user) row budget per table. */
+  const COUPLE_ROW_CAP = 5_000;
+  /** Upper bound for a table file, so one write can never balloon storage. */
+  const TABLE_MAX_BYTES = 16 * 1024 * 1024;
 
   const resolveTable = (req: import('express').Request, res: import('express').Response): string | null => {
     const table = String(req.params.table || '');
@@ -252,9 +261,25 @@ export function createDataRouter(auth: AuthService, store: JsonStore = defaultSt
       if (!table) return;
       const az = new Authorization(store, auth, req.auth!);
       const rows = await store.read<Row>(table);
+      // Optional targeted fetch: only these row ids (used by the realtime layer
+      // to verify relayed events before applying them).
+      let ids: Set<string> | null = null;
+      if (typeof req.query.ids === 'string' && req.query.ids.length <= 4096) {
+        ids = new Set(
+          req.query.ids
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 200),
+        );
+      }
+      const limitRaw = Number(req.query.limit);
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 1000) : null;
       const visible: Row[] = [];
       for (const row of rows) {
+        if (ids && !(typeof row.id === 'string' && ids.has(row.id))) continue;
         if (await az.canRead(table, row)) visible.push(table === 'profiles' ? { ...row } : row);
+        if (limit !== null && visible.length >= limit) break;
       }
       if (table === 'profiles') {
         for (const profile of visible) {
@@ -297,24 +322,26 @@ export function createDataRouter(auth: AuthService, store: JsonStore = defaultSt
       const written = await store.mutate<Row[]>(table, async (rows) => {
         const byKey = new Map<string, Row>();
         for (const row of rows as Row[]) byKey.set(rowKey(row), row);
+        const wrote: Row[] = [];
 
         for (const raw of incoming) {
           const row = ensureValidRow(raw);
           if (!row) continue;
           const existingRow = byKey.get(rowKey(row));
-          const allowed = await az.canWrite(table, row, existingRow);
+          const allowed = await az.canWrite(table, row, existingRow, rows as Row[]);
           if (!allowed) {
             throw Object.assign(new Error(`Not allowed to write ${table}`), { statusCode: 403 });
           }
           const sanitized = az.sanitize(table, row, existingRow);
           byKey.set(rowKey(sanitized), sanitized);
+          wrote.push(sanitized);
         }
 
         for (const id of deletedIds) {
           const key = `id:${id}`;
           const existingRow = byKey.get(key);
           if (!existingRow) continue;
-          const allowed = await az.canWrite(table, existingRow, existingRow);
+          const allowed = await az.canWrite(table, existingRow, existingRow, rows as Row[]);
           if (!allowed) {
             throw Object.assign(new Error(`Not allowed to delete from ${table}`), { statusCode: 403 });
           }
@@ -322,10 +349,24 @@ export function createDataRouter(auth: AuthService, store: JsonStore = defaultSt
         }
 
         const nextRows = Array.from(byKey.values());
-        return { rows: nextRows, result: nextRows };
+
+        // Storage quotas: a couple cannot balloon a table, and a table file
+        // itself stays bounded so a single sync can never exhaust the disk.
+        const mine = nextRows.filter((r) =>
+          az.coupleId !== null ? r.couple_id === az.coupleId : r.user_id === az.userId,
+        ).length;
+        if (mine > COUPLE_ROW_CAP) {
+          throw Object.assign(new Error('Table quota exceeded for this couple'), { statusCode: 413 });
+        }
+        if (JSON.stringify(nextRows).length > TABLE_MAX_BYTES) {
+          throw Object.assign(new Error('Table storage quota exceeded'), { statusCode: 413 });
+        }
+
+        return { rows: nextRows, result: wrote };
       });
 
-      // Return only what the caller may see, so the client cache stays scoped.
+      // Return only the rows this write touched (the caller already has its
+      // own copy): echoing the whole table back amplified every write.
       const visible: Row[] = [];
       for (const row of written) {
         if (await az.canRead(table, row)) visible.push(row);
@@ -335,6 +376,10 @@ export function createDataRouter(auth: AuthService, store: JsonStore = defaultSt
       const statusCode = (err as { statusCode?: number }).statusCode;
       if (statusCode === 403) {
         res.status(403).json({ error: 'Forbidden' });
+        return;
+      }
+      if (statusCode === 413) {
+        res.status(413).json({ error: (err as Error).message });
         return;
       }
       next(err);
