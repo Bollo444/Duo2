@@ -27,14 +27,14 @@ jobs:
       - name: Tests
         run: npx vitest run
       # The production dependency tree is what ships — gate on it.
-        # Dev-only advisories (build toolchain) are reported but informational:
-        # the tailwind3/vite chain cannot be patched without a major upgrade.
-        - name: Dependency audit (production tree)
-          run: npm audit --omit=dev --audit-level=high
+      # Dev-only advisories (build toolchain) are reported but informational:
+      # the tailwind3/vite chain cannot be patched without a major upgrade.
+      - name: Dependency audit (production tree)
+        run: npm audit --omit=dev --audit-level=high
 
-        - name: Dependency audit (dev tree, informational)
-          run: npm audit --audit-level=high
-          continue-on-error: true
+      - name: Dependency audit (dev tree, informational)
+        run: npm audit --audit-level=high
+        continue-on-error: true
 
   secrets:
     name: secret scan
