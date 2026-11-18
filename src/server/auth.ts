@@ -710,10 +710,16 @@ export function verifyTurnstile(action: 'login' | 'signup') {
         success?: boolean;
         action?: string;
         hostname?: string;
+        metadata?: { result_with_testing_key?: boolean };
       };
+      // Cloudflare's documented test keys do not echo the widget action.
+      // Only skip the action check when CF itself says a testing key produced
+      // this result — a real deployment secret never triggers that flag.
+      const isTestingKey = result.metadata?.result_with_testing_key === true;
+      const actionOk = isTestingKey || result.action === action;
       const ok =
         result.success === true &&
-        result.action === action &&
+        actionOk &&
         hostnames.has((result.hostname || '').toLowerCase());
       if (!ok) {
         res.status(403).json({ error: 'Bot check failed. Please try again.' });
