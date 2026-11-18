@@ -3,6 +3,7 @@ import express, { Application, Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { createServer } from 'http';
+import { randomBytes } from 'crypto';
 import { Server as SocketIOServer } from 'socket.io';
 import { requestTracingMiddleware } from './middleware/requestTracing.middleware';
 import { rateLimit } from './middleware/rateLimit.middleware';
@@ -61,6 +62,46 @@ export class App {
   private isProductionMode(): boolean {
     const hasDist = fs.existsSync(path.join(distPath, 'index.html'));
     return process.env.NODE_ENV === 'production' || (hasDist && process.env.NODE_ENV !== 'development');
+  }
+
+  /**
+   * Serve the app shell with a per-request nonce.
+   *
+   * Cloudflare Turnstile's loader injects its own bootstrap script; under a
+   * nonce-based CSP the nonce must be on the api.js tag so Turnstile propagates
+   * it to everything it injects (see Cloudflare's Turnstile CSP reference).
+   * `strict-dynamic` lets our own nonce'd script tags pull their dependency
+   * chunks, while the host list stays as a fallback for older browsers.
+   */
+  private sendIndexHtml(res: Response): void {
+    const indexFile = path.join(distPath, 'index.html');
+    if (!fs.existsSync(indexFile)) {
+      res.status(404).send('Frontend build not found');
+      return;
+    }
+    const nonce = randomBytes(16).toString('base64');
+    let html = fs.readFileSync(indexFile, 'utf8');
+    html = html.replace(/<script(?![^>]*\bnonce=)/g, `nonce="${nonce}"><script`);
+    // every <script ...> needs the nonce attribute INSIDE the tag
+    html = html.replace(/<script(?![^>]*\bnonce=)([^>]*)>/g, `<script$1 nonce="${nonce}">`);
+    const csp = [
+      "default-src 'self'",
+      `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' https://maps.googleapis.com https://maps.gstatic.com https://challenges.cloudflare.com`,
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://maps.googleapis.com https://challenges.cloudflare.com",
+      "media-src 'self' blob: data: https:",
+      "worker-src 'self' blob:",
+      "frame-src 'self' https://challenges.cloudflare.com",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; ');
+    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.send(html);
   }
 
   private initializeMiddleware(): void {
@@ -214,6 +255,10 @@ export class App {
           return;
         }
         const noStore = name === 'index.html' || name === 'sw.js';
+        if (name === 'index.html') {
+          this.sendIndexHtml(res);
+          return;
+        }
         res.sendFile(path.join(distPath, name), {
           headers: noStore
             ? { 'Cache-Control': 'no-cache' }
@@ -233,8 +278,7 @@ export class App {
           res.status(404).send('Frontend build not found');
           return;
         }
-        res.setHeader('Cache-Control', 'no-cache');
-        res.sendFile(indexFile);
+        this.sendIndexHtml(res);
       });
     } else {
       logger.info('Initializing Vite middleware for development...');

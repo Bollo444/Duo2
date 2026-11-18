@@ -49,6 +49,10 @@ function loadScript(): Promise<void> {
     }
     const script = document.createElement('script');
     script.src = SCRIPT_SRC;
+    // Cloudflare Turnstile propagates the nonce from its own script tag to
+    // everything it injects (see the Turnstile CSP reference).
+    const pageNonce = document.querySelector('script[nonce]')?.nonce;
+    if (pageNonce) script.setAttribute('nonce', pageNonce);
     script.async = true;
     script.defer = true;
     script.addEventListener('load', () => resolve());
