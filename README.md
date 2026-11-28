@@ -121,6 +121,7 @@ The containerized server is built from `Dockerfile.server` (Node 24-alpine, esbu
 | Document | Description |
 |----------|-------------|
 | **[README.md](README.md)** | Getting started and setup guide (this file) |
+| **[CHANGELOG.md](CHANGELOG.md)** | What changed, grouped by date |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | How to contribute to the project |
 | **[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)** | Community guidelines and conduct |
 | **[SECURITY.md](SECURITY.md)** | Security policy and vulnerability reporting |
