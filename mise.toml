@@ -1,0 +1,5 @@
+# Project-local env, injected by mise for any command run in this directory.
+# Required on machines with system libvips (e.g. Arch): without it, sharp skips
+# its prebuilt binary and fails building from source during `npm install`.
+[env]
+SHARP_IGNORE_GLOBAL_LIBVIPS = "1"
