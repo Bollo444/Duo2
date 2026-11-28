@@ -12,6 +12,7 @@ on:
       - 'package-lock.json'
       - 'vite.config.ts'
       - '.github/workflows/android.yml'
+      - 'CHANGELOG.md'
   workflow_dispatch:
 
 permissions:
@@ -53,17 +54,34 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
+      # The release body is the newest dated section of CHANGELOG.md, so the
+      # notes describe what changed instead of only naming a commit. If the
+      # file has no dated section yet, the body stays at the install text.
+      - name: Compose release notes
+        run: |
+          {
+            echo "Debug-signed APK built from $GITHUB_SHA."
+            echo
+            echo 'Install it with "Install unknown apps" enabled. The app loads'
+            echo 'https://duo2.decouvertquatrieme.online, so it always runs the'
+            echo 'latest deployed build.'
+            section=$(awk '/^## \[/ { n++; if (n == 3) exit } n == 2' CHANGELOG.md)
+            if [ -n "$section" ]; then
+              echo
+              echo '---'
+              echo
+              printf '%s\n' "$section" | sed -E 's/^## \[([^]]+)\]/## \1/'
+              echo
+              echo "Full history: https://github.com/$GITHUB_REPOSITORY/blob/main/CHANGELOG.md"
+            fi
+          } > release-notes.md
+
       - name: Publish rolling release
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-latest
           name: DuoConnect for Android (latest)
-          body: |
-            Debug-signed APK built from ${{ github.sha }}.
-
-            Install it with "Install unknown apps" enabled. The app loads
-            https://duo2.decouvertquatrieme.online, so it always runs the
-            latest deployed build.
+          body_path: release-notes.md
           prerelease: true
           files: android/app/build/outputs/apk/debug/app-debug.apk
