@@ -562,6 +562,28 @@ npm run docker:logs  # View Docker logs
 
 ## 📅 Changelog
 
+Full history, itemised: **[CHANGELOG.md](CHANGELOG.md)**. Highlights:
+
+### 2026-11-28 — Scanner watchdog
+- `scripts/scanner-watchdog.mjs` counts scanner requests per IP and bans them permanently through a Cloudflare IP list, enforced by a WAF rule at position 1 — 3 distinct paths, or 10 hits on one path
+- `replay <csv>` tunes the thresholds against an exported log, with no token and no writes
+
+### 2026-11-18 — Security pass
+- **Turnstile** on signup and login, verified server-side and failing closed
+- **Nonce-based CSP** with `strict-dynamic` for the app shell
+- **Session manager**: per-device sign-out and "sign out everywhere", each revoking live sockets
+- **Relay integrity, storage quotas, brute-force lockout, AI caps, `security.txt`**, and a production-tree audit gate in CI
+
+### 2026-11-15 — Deployment visibility
+- `/health` reports the commit and build time of the running binary
+- Android install and rebuild instructions
+
+### 2026-11-14 — Accounts, presence, Android
+- Server sessions replace mock auth and the unauthenticated data API
+- Server-authoritative presence (online / last seen)
+- Capacitor Android shell, with a CI-built APK on the rolling `android-latest` release
+- Pairing lands in the app after accepting a request; static serving limited to an allowlist
+
 ### 2026-08-09 — UI/UX Overhaul, GIF Upgrade & Hardening
 - **Cinematic 3D UI**: cosmic animated background, tilt-on-hover cards, 3D hero with rotating heart, full-bleed celebration screen with confetti, camera-drift parallax
 - **GIF picker rebuilt**: shared category config (`src/data/gifCategories.ts`), masonry grid with hover pop, romantic no-results state, persisted "recently sent" row, full keyboard navigation (arrows, Enter, Home/End)
